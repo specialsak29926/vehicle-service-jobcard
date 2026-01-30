@@ -223,7 +223,7 @@ class JobCardRepositoryImpl @Inject constructor(
 
             // Only create image parts if we have images
             val imageParts = if (imageFiles.isNotEmpty()) {
-                imageFiles.mapIndexed { index, file ->
+                imageFiles.map { file ->
                     val mediaType = when {
                         file.name.endsWith(".png", ignoreCase = true) -> "image/png"
                         file.name.endsWith(".webp", ignoreCase = true) -> "image/webp"
@@ -278,7 +278,7 @@ class JobCardRepositoryImpl @Inject constructor(
             )
 
             val imageParts = if (imageFiles.isNotEmpty()) {
-                imageFiles.mapIndexed { index, file ->
+                imageFiles.map { file ->
                     val mediaType = when {
                         file.name.endsWith(".png", ignoreCase = true) -> "image/png"
                         file.name.endsWith(".webp", ignoreCase = true) -> "image/webp"
@@ -528,6 +528,100 @@ class JobCardRepositoryImpl @Inject constructor(
             } else {
                 val errorBody = response.errorBody()?.string()
                 Resource.Error(errorBody ?: response.message() ?: "Failed to get work order", response.code())
+            }
+        } catch (e: Exception) {
+            Resource.Error(e.message ?: "Network error")
+        }
+    }
+
+    override suspend fun getGuidedSteps(
+        jobCardId: String
+    ): Resource<com.vehicleservice.jobcard.domain.model.GuidedRepairSession> {
+        return try {
+            val response = jobCardApi.getGuidedSteps(jobCardId)
+            if (response.isSuccessful) {
+                val body = response.body()
+                if (body != null) {
+                    Resource.Success(body.toDomain())
+                } else {
+                    Resource.Error("Empty response")
+                }
+            } else {
+                val errorBody = response.errorBody()?.string()
+                Resource.Error(errorBody ?: response.message() ?: "Failed to get guided steps", response.code())
+            }
+        } catch (e: Exception) {
+            Resource.Error(e.message ?: "Network error")
+        }
+    }
+
+    // =====================================================
+    // Vehicle Check-In Methods
+    // =====================================================
+
+    override suspend fun analyzeVehiclePhotos(
+        jobCardId: String,
+        photoFiles: List<File>
+    ): Resource<com.vehicleservice.jobcard.data.remote.dto.AnalyzePhotosResponse> {
+        return try {
+            val photoParts = photoFiles.map { file ->
+                val mediaType = when {
+                    file.name.endsWith(".png", ignoreCase = true) -> "image/png"
+                    file.name.endsWith(".webp", ignoreCase = true) -> "image/webp"
+                    else -> "image/jpeg"
+                }
+                MultipartBody.Part.createFormData(
+                    "photos",
+                    file.name,
+                    file.asRequestBody(mediaType.toMediaTypeOrNull())
+                )
+            }
+
+            val response = jobCardApi.analyzeVehiclePhotos(jobCardId, photoParts)
+            if (response.isSuccessful) {
+                val body = response.body()
+                if (body != null) {
+                    Resource.Success(body)
+                } else {
+                    Resource.Error("Empty response")
+                }
+            } else {
+                val errorBody = response.errorBody()?.string()
+                Resource.Error(errorBody ?: response.message() ?: "Failed to analyze photos", response.code())
+            }
+        } catch (e: Exception) {
+            Resource.Error(e.message ?: "Network error")
+        }
+    }
+
+    override suspend fun submitVehicleCheckin(
+        jobCardId: String,
+        fuelLevel: String,
+        preServiceCondition: Map<String, Any?>?,
+        expectedDeliveryAt: String?
+    ): Resource<Map<String, Any?>> {
+        return try {
+            val requestBody = mutableMapOf<String, Any?>(
+                "fuel_level" to fuelLevel,
+            )
+            if (preServiceCondition != null) {
+                requestBody["pre_service_condition"] = preServiceCondition
+            }
+            if (expectedDeliveryAt != null) {
+                requestBody["expected_delivery_at"] = expectedDeliveryAt
+            }
+
+            val response = jobCardApi.vehicleCheckin(jobCardId, requestBody)
+            if (response.isSuccessful) {
+                val body = response.body()
+                if (body != null) {
+                    Resource.Success(body)
+                } else {
+                    Resource.Error("Empty response")
+                }
+            } else {
+                val errorBody = response.errorBody()?.string()
+                Resource.Error(errorBody ?: response.message() ?: "Failed to submit vehicle check-in", response.code())
             }
         } catch (e: Exception) {
             Resource.Error(e.message ?: "Network error")

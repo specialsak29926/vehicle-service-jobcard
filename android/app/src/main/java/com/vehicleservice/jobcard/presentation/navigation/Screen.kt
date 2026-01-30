@@ -65,6 +65,20 @@ sealed class Screen(val route: String) {
         fun createRoute(id: String) = "inspection_form/$id"
     }
 
+    /** Guided repair step-by-step walkthrough */
+    data object GuidedRepair : Screen("guided_repair/{id}") {
+        fun createRoute(id: String) = "guided_repair/$id"
+    }
+
+    // =====================================================
+    // Vehicle Check-In Screens
+    // =====================================================
+
+    /** Vehicle check-in with body diagram, fuel level, photos, AI analysis */
+    data object VehicleCheckin : Screen("vehicle_checkin/{id}") {
+        fun createRoute(id: String) = "vehicle_checkin/$id"
+    }
+
     // =====================================================
     // Customer Approval Screens
     // =====================================================

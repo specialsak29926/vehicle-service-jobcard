@@ -1477,6 +1477,8 @@ private fun StatusChip(status: JobCardStatus) {
         JobCardStatus.READY_FOR_INSPECTION, JobCardStatus.INSPECTION_IN_PROGRESS -> Color(0xFFFF9800) to "Inspection"
         JobCardStatus.QUOTE_READY, JobCardStatus.AWAITING_APPROVAL -> Color(0xFF9C27B0) to "Quote Ready"
         JobCardStatus.WORK_IN_PROGRESS -> Color(0xFF00BCD4) to "In Progress"
+        JobCardStatus.WORK_COMPLETED, JobCardStatus.READY_FOR_DELIVERY -> Color(0xFF4CAF50) to "Ready"
+        JobCardStatus.DELIVERED -> Color(0xFF4CAF50) to "Delivered"
     }
 
     Surface(

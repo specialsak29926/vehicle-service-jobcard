@@ -634,6 +634,8 @@ private fun JobCardStatusBadge(status: JobCardStatus) {
         JobCardStatus.READY_FOR_INSPECTION, JobCardStatus.INSPECTION_IN_PROGRESS -> Triple(Color(0xFFFF9800), Icons.Default.Build, "Inspection")
         JobCardStatus.QUOTE_READY, JobCardStatus.AWAITING_APPROVAL -> Triple(Color(0xFF9C27B0), Icons.Default.RequestQuote, "Quote Ready")
         JobCardStatus.WORK_IN_PROGRESS -> Triple(Color(0xFF00BCD4), Icons.Default.Engineering, "In Progress")
+        JobCardStatus.WORK_COMPLETED, JobCardStatus.READY_FOR_DELIVERY -> Triple(Color(0xFF4CAF50), Icons.Default.CheckCircle, "Ready")
+        JobCardStatus.DELIVERED -> Triple(Color(0xFF4CAF50), Icons.Default.LocalShipping, "Delivered")
         JobCardStatus.DRAFT -> Triple(Color(0xFF9E9E9E), Icons.Default.Edit, "Draft")
     }
 

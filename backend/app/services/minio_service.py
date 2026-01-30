@@ -6,7 +6,6 @@ storage, specifically for conversation audio segments.
 """
 
 import io
-import uuid
 from typing import Optional
 from datetime import timedelta
 
@@ -73,26 +72,6 @@ class MinIOService:
             logger.error("Failed to upload audio to MinIO", path=object_path, error=str(e))
             raise RuntimeError(f"Failed to upload audio: {e}")
 
-    async def download_audio(self, object_path: str) -> bytes:
-        """
-        Download audio bytes from MinIO.
-
-        Args:
-            object_path: Path to the object in MinIO
-
-        Returns:
-            Raw audio bytes
-        """
-        try:
-            response = self.client.get_object(self.bucket, object_path)
-            audio_data = response.read()
-            response.close()
-            response.release_conn()
-            return audio_data
-        except S3Error as e:
-            logger.error("Failed to download audio from MinIO", path=object_path, error=str(e))
-            raise RuntimeError(f"Failed to download audio: {e}")
-
     async def get_presigned_url(
         self,
         object_path: str,
@@ -119,15 +98,58 @@ class MinIOService:
             logger.error("Failed to generate presigned URL", path=object_path, error=str(e))
             raise RuntimeError(f"Failed to generate presigned URL: {e}")
 
-    async def delete_audio(self, object_path: str) -> bool:
-        """Delete an audio file from MinIO."""
+    async def upload_image(
+        self,
+        image_bytes: bytes,
+        object_path: str,
+        content_type: str = "image/png",
+    ) -> str:
+        """
+        Upload image bytes to MinIO.
+
+        Args:
+            image_bytes: Raw image bytes
+            object_path: Full path where to store the file
+            content_type: MIME type of the image
+
+        Returns:
+            The object path in MinIO
+        """
         try:
-            self.client.remove_object(self.bucket, object_path)
-            logger.debug("Deleted audio from MinIO", path=object_path)
-            return True
+            self.client.put_object(
+                self.bucket,
+                object_path,
+                io.BytesIO(image_bytes),
+                length=len(image_bytes),
+                content_type=content_type,
+            )
+            logger.debug("Uploaded image to MinIO", path=object_path)
+            return object_path
         except S3Error as e:
-            logger.error("Failed to delete audio from MinIO", path=object_path, error=str(e))
-            return False
+            logger.error("Failed to upload image to MinIO", path=object_path, error=str(e))
+            raise RuntimeError(f"Failed to upload image: {e}")
+
+    async def store_guided_step_image(
+        self,
+        job_card_id: str,
+        step_number: int,
+        image_bytes: bytes,
+    ) -> str:
+        """
+        Store a guided repair step image and return its presigned URL.
+
+        Args:
+            job_card_id: Job card UUID
+            step_number: Step number (1-based)
+            image_bytes: PNG image bytes
+
+        Returns:
+            Presigned URL for the stored image (24h expiry)
+        """
+        object_path = f"guided-steps/{job_card_id}/step_{step_number}.png"
+        await self.upload_image(image_bytes, object_path)
+        return await self.get_presigned_url(object_path, expires=86400)  # 24h
+
 
 
 # Singleton instance

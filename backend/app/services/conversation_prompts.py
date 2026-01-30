@@ -23,16 +23,13 @@ PROMPTS = {
     "ask_vehicle_registration": (
         "Please tell me your vehicle registration number."
     ),
-    "ask_vehicle_make": (
-        "What is the make of your vehicle? "
-        "For example, Maruti, Honda, or Hyundai."
-    ),
     "ask_vehicle_model": (
-        "What is the model? "
-        "For example, Swift, City, or i20."
+        "What is the model of your Maruti Suzuki vehicle? "
+        "For example, Swift, Baleno, Alto, WagonR, or Brezza."
     ),
     "ask_vehicle_year": (
-        "What year is your vehicle?"
+        "When did you purchase your vehicle? "
+        "Please tell me the year."
     ),
     "ask_vehicle_mileage": (
         "What is the current mileage on your odometer in kilometers?"
@@ -70,6 +67,15 @@ PROMPTS = {
         "If not, you can say 'done' or 'that's all'."
     ),
 
+    # Vehicle photos
+    "ask_photos": (
+        "Now, could you please take some photos of your vehicle? "
+        "Take photos from different sides — front, back, left, and right. "
+        "Also take a photo of your fuel meter and odometer reading. "
+        "This will help us assess the condition better. "
+        "Tap the camera button to start, then submit when done."
+    ),
+
     # Confirmation
     "confirm_summary": (
         "Let me confirm. {summary} "
@@ -81,8 +87,8 @@ PROMPTS = {
 
     # Completion
     "thank_you": (
-        "Thank you! Your job card is being created. "
-        "Please wait a moment."
+        "Thank you! Your service request has been submitted. "
+        "Our AI is now analyzing your information. Please wait a moment."
     ),
     "job_card_ready": (
         "Your job card is ready. Your job card number is: {job_card_number}. "

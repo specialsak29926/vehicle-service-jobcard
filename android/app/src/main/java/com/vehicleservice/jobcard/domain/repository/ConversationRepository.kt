@@ -4,6 +4,7 @@ import com.vehicleservice.jobcard.core.Resource
 import com.vehicleservice.jobcard.domain.model.ConversationComplete
 import com.vehicleservice.jobcard.domain.model.ConversationSession
 import com.vehicleservice.jobcard.domain.model.ConversationStatus
+import com.vehicleservice.jobcard.domain.model.ProcessingStatus
 import java.io.File
 
 interface ConversationRepository {
@@ -36,6 +37,16 @@ interface ConversationRepository {
      * Complete the conversation and create job card.
      */
     suspend fun complete(sessionId: String): Resource<ConversationComplete>
+
+    /**
+     * Submit vehicle photos during ASK_PHOTOS state.
+     */
+    suspend fun submitPhotos(sessionId: String, photos: List<File>): Resource<ConversationSession>
+
+    /**
+     * Poll processing status after conversation completes.
+     */
+    suspend fun getProcessingStatus(sessionId: String): Resource<ProcessingStatus>
 
     /**
      * Cancel an active conversation.

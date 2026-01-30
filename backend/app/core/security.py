@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, delete
+from sqlalchemy import select
 import secrets
 import uuid
 
@@ -188,29 +188,6 @@ async def invalidate_all_user_sessions(
 
     await db.commit()
     return count
-
-
-async def cleanup_expired_sessions(db: AsyncSession) -> int:
-    """
-    Clean up expired sessions from the database.
-    Should be run periodically (e.g., via Celery beat).
-
-    Args:
-        db: Database session
-
-    Returns:
-        Number of sessions deleted
-    """
-    from app.models.session import Session
-
-    result = await db.execute(
-        delete(Session).where(
-            Session.expires_at < datetime.now(timezone.utc)
-        )
-    )
-    await db.commit()
-
-    return result.rowcount
 
 
 async def get_user_active_sessions(

@@ -5,6 +5,7 @@ Uses locally running Whisper model for audio transcription.
 Handles Hinglish (Hindi-English) audio without requiring OpenAI API.
 """
 
+import asyncio
 import os
 import tempfile
 from pathlib import Path
@@ -266,13 +267,12 @@ class LocalSTTService:
             Transcribed text or None if failed
         """
         try:
-            result = self.transcribe_from_bytes(audio_bytes, filename)
+            result = await asyncio.to_thread(
+                self.transcribe_from_bytes, audio_bytes, filename
+            )
             return result.get("transcript")
         except Exception as e:
             logger.error("Async transcription failed", error=str(e))
             return None
 
 
-class LocalSTTServiceError(Exception):
-    """Exception raised for local STT service errors."""
-    pass

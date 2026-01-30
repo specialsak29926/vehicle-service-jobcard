@@ -26,7 +26,8 @@ import com.vehicleservice.jobcard.domain.model.*
 @Composable
 fun DealerJobCardScreen(
     viewModel: DealerJobCardViewModel = hiltViewModel(),
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    onNavigateToCheckin: (String) -> Unit = {}
 ) {
     val state by viewModel.state.collectAsState()
 
@@ -87,6 +88,7 @@ fun DealerJobCardScreen(
                     onRepairToggle = viewModel::toggleRepair,
                     onDealerNotesChange = viewModel::updateDealerNotes,
                     onSubmitToTechnician = viewModel::submitToTechnician,
+                    onVehicleCheckin = { onNavigateToCheckin(state.jobCard!!.id) },
                     modifier = Modifier.padding(paddingValues)
                 )
             }
@@ -117,6 +119,7 @@ private fun DealerJobCardForm(
     onRepairToggle: (String) -> Unit,
     onDealerNotesChange: (String) -> Unit,
     onSubmitToTechnician: () -> Unit,
+    onVehicleCheckin: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val jobCard = state.jobCard ?: return
@@ -243,6 +246,53 @@ private fun DealerJobCardForm(
         if (jobCard.visualAnalysis != null) {
             item {
                 VlmAnalysisSection(visualAnalysis = jobCard.visualAnalysis)
+            }
+        }
+
+        // ═══════════════════════════════════════════════════════════════════
+        // SECTION 4C: VEHICLE CHECK-IN (Body Diagram, Fuel, Photos)
+        // ═══════════════════════════════════════════════════════════════════
+        item {
+            FormSection(
+                title = "Vehicle Check-In",
+                icon = Icons.Default.DirectionsCar
+            ) {
+                val hasCheckin = jobCard.fuelLevelAtArrival != null
+                if (hasCheckin) {
+                    FormRow(label = "Fuel Level", value = when (jobCard.fuelLevelAtArrival) {
+                        FuelLevel.EMPTY -> "Empty"
+                        FuelLevel.QUARTER -> "1/4"
+                        FuelLevel.HALF -> "1/2"
+                        FuelLevel.THREE_QUARTER -> "3/4"
+                        FuelLevel.FULL -> "Full"
+                        null -> ""
+                    })
+                    val markCount = jobCard.preServiceCondition?.bodyMarks?.size ?: 0
+                    if (markCount > 0) {
+                        FormRow(label = "Body Marks", value = "$markCount recorded")
+                    }
+                    jobCard.preServiceCondition?.comments?.let { summary ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = onVehicleCheckin,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        if (hasCheckin) Icons.Default.Edit else Icons.Default.AddCircleOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(if (hasCheckin) "Edit Check-In" else "Perform Vehicle Check-In")
+                }
             }
         }
 

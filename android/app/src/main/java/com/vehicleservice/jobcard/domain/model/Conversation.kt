@@ -8,7 +8,7 @@ data class ConversationSession(
     val promptAudioBase64: String? = null,  // Base64 encoded audio (faster playback)
     val isComplete: Boolean = false,
     val progress: Int = 1,
-    val totalSteps: Int = 6,
+    val totalSteps: Int = 5,
     val canSkip: Boolean = false,
     val collectedData: Map<String, Any>? = null,
     val customerType: String? = null
@@ -32,4 +32,13 @@ data class ConversationStatus(
     val collectedData: Map<String, Any>,
     val startedAt: String,
     val lastActivityAt: String
+)
+
+data class ProcessingStatus(
+    val status: String,
+    val progressMessage: String,
+    val jobCardId: String?,
+    val isComplete: Boolean,
+    val hasError: Boolean = false,
+    val errorMessage: String? = null
 )

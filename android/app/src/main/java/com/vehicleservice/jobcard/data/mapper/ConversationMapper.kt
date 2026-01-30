@@ -4,9 +4,11 @@ import com.vehicleservice.jobcard.data.remote.dto.ConversationCompleteResponse
 import com.vehicleservice.jobcard.data.remote.dto.ConversationResponse
 import com.vehicleservice.jobcard.data.remote.dto.ConversationStartResponse
 import com.vehicleservice.jobcard.data.remote.dto.ConversationStatusResponse
+import com.vehicleservice.jobcard.data.remote.dto.ProcessingStatusResponse
 import com.vehicleservice.jobcard.domain.model.ConversationComplete
 import com.vehicleservice.jobcard.domain.model.ConversationSession
 import com.vehicleservice.jobcard.domain.model.ConversationStatus
+import com.vehicleservice.jobcard.domain.model.ProcessingStatus
 
 fun ConversationStartResponse.toDomain(): ConversationSession {
     return ConversationSession(
@@ -61,5 +63,16 @@ fun ConversationCompleteResponse.toDomain(): ConversationComplete {
         jobCardId = jobCardId,
         jobCardNumber = jobCardNumber,
         message = message
+    )
+}
+
+fun ProcessingStatusResponse.toDomain(): ProcessingStatus {
+    return ProcessingStatus(
+        status = status,
+        progressMessage = progressMessage,
+        jobCardId = jobCardId,
+        isComplete = isComplete,
+        hasError = hasError ?: false,
+        errorMessage = errorMessage
     )
 }

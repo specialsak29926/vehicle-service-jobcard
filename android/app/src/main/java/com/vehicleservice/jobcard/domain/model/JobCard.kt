@@ -54,7 +54,35 @@ data class JobCard(
     val technicianWorkOrder: TechnicianWorkOrder?,
 
     // Cost Estimation (AI-generated across levels)
-    val estimatedCostRange: CostRange?
+    val estimatedCostRange: CostRange?,
+
+    // =====================================================
+    // Vehicle Check-In Fields
+    // =====================================================
+    val fuelLevelAtArrival: FuelLevel?,
+    val preServiceCondition: PreServiceCondition?,
+    val expectedDeliveryAt: String?,
+
+    // =====================================================
+    // Technician Acknowledgement
+    // =====================================================
+    val technicianAcknowledgementAt: String?,
+
+    // =====================================================
+    // Service Closure Fields
+    // =====================================================
+    val completedWork: List<CompletedWorkItem>?,
+    val partsActuallyUsed: List<ActualPartUsed>?,
+    val oldPartsReturnStatus: List<OldPartReturn>?,
+    val testDriveCompleted: Boolean?,
+    val testDriveNotes: String?,
+    val warrantyType: WarrantyType?,
+
+    // =====================================================
+    // Delivery Fields
+    // =====================================================
+    val actualDeliveryAt: String?,
+    val deliveryAcknowledgedAt: String?
 )
 
 data class JobCardIssue(
@@ -105,6 +133,7 @@ data class InspectionFinding(
     val status: InspectionStatus,
     val reading: String?,
     val severity: String?,
+    val notes: String?,
     val parts: List<PartItem>?,
     val laborHours: Double?
 )
@@ -202,6 +231,76 @@ data class RepairStep(
     val details: String?
 )
 
+// Guided Repair Mode models
+data class GuidedRepairSession(
+    val jobCardId: String,
+    val vehicle: String?,
+    val totalSteps: Int,
+    val totalEstimatedMinutes: Int?,
+    val steps: List<GuidedStep>
+)
+
+data class GuidedStep(
+    val stepNumber: Int,
+    val actionItemIndex: Int,
+    val actionItemTitle: String?,
+    val title: String,
+    val instruction: String,
+    val toolRequired: String?,
+    val safetyWarning: String?,
+    val estimatedMinutes: Int?,
+    val photoRequired: Boolean,
+    val imageUrl: String?
+)
+
+// =====================================================
+// Vehicle Check-In & Operational Control Models
+// =====================================================
+
+data class PreServiceCondition(
+    val exteriorNotes: String?,
+    val interiorNotes: String?,
+    val bodyMarks: List<BodyMark>?,
+    val photos: List<String>?,
+    val comments: String?
+)
+
+data class BodyMark(
+    val location: String?,
+    val type: String?,
+    val notes: String?,
+    val view: String? = null,        // "top", "left_side", "right_side"
+    val x: Float? = null,            // Normalized 0.0–1.0
+    val y: Float? = null,            // Normalized 0.0–1.0
+    val description: String? = null,
+    val severity: String? = null,    // "minor", "moderate", "severe"
+    val aiDetected: Boolean = false
+)
+
+data class CompletedWorkItem(
+    val findingId: String?,
+    val actionDone: String?,
+    val notes: String?,
+    val completedAt: String?
+)
+
+data class ActualPartUsed(
+    val partName: String?,
+    val partNumber: String?,
+    val quantity: Int?,
+    val unitPrice: Double?,
+    val warrantyCovered: Boolean?
+)
+
+data class OldPartReturn(
+    val partName: String?,
+    val returnedToCustomer: Boolean?,
+    val notes: String?
+)
+
+enum class FuelLevel { EMPTY, QUARTER, HALF, THREE_QUARTER, FULL }
+enum class WarrantyType { WARRANTY, NON_WARRANTY, EXTENDED_WARRANTY, GOODWILL }
+
 enum class InputType { AUDIO, TEXT }
 enum class JobCardStatus {
     // Legacy statuses
@@ -223,6 +322,9 @@ enum class JobCardStatus {
     QUOTE_READY,
     AWAITING_APPROVAL,
     WORK_IN_PROGRESS,
+    WORK_COMPLETED,
+    READY_FOR_DELIVERY,
+    DELIVERED,
     COMPLETED,
     CANCELLED
 }

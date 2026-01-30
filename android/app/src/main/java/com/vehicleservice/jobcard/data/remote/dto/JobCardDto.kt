@@ -88,7 +88,47 @@ data class JobCardResponse(
 
     // Cost Estimation (AI-generated across levels)
     @SerializedName("estimated_cost_range")
-    val estimatedCostRange: CostRangeResponse? = null
+    val estimatedCostRange: CostRangeResponse? = null,
+
+    // =====================================================
+    // Vehicle Check-In Fields
+    // =====================================================
+    @SerializedName("fuel_level_at_arrival")
+    val fuelLevelAtArrival: String? = null,  // "empty", "quarter", "half", "three_quarter", "full"
+    @SerializedName("pre_service_condition")
+    val preServiceCondition: PreServiceConditionResponse? = null,
+    @SerializedName("expected_delivery_at")
+    val expectedDeliveryAt: String? = null,
+
+    // =====================================================
+    // Technician Acknowledgement
+    // =====================================================
+    @SerializedName("technician_acknowledgement_at")
+    val technicianAcknowledgementAt: String? = null,
+
+    // =====================================================
+    // Service Closure Fields
+    // =====================================================
+    @SerializedName("completed_work")
+    val completedWork: List<CompletedWorkItemResponse>? = null,
+    @SerializedName("parts_actually_used")
+    val partsActuallyUsed: List<ActualPartUsedResponse>? = null,
+    @SerializedName("old_parts_return_status")
+    val oldPartsReturnStatus: List<OldPartReturnResponse>? = null,
+    @SerializedName("test_drive_completed")
+    val testDriveCompleted: Boolean? = null,
+    @SerializedName("test_drive_notes")
+    val testDriveNotes: String? = null,
+    @SerializedName("warranty_type")
+    val warrantyType: String? = null,  // "warranty", "non_warranty", "extended_warranty", "goodwill"
+
+    // =====================================================
+    // Delivery Fields
+    // =====================================================
+    @SerializedName("actual_delivery_at")
+    val actualDeliveryAt: String? = null,
+    @SerializedName("delivery_acknowledged_at")
+    val deliveryAcknowledgedAt: String? = null
 )
 
 data class ServiceHistoryContextResponse(
@@ -118,10 +158,13 @@ data class RepairSelectionResponse(
 
 data class InspectionFindingResponse(
     @SerializedName("item_name")
-    val itemName: String,
+    val itemName: String?,
+    @SerializedName("checklist_item_id")
+    val checklistItemId: String?,
     val status: String,  // "ok", "needs_attention", "needs_replacement"
     val reading: String?,
     val severity: String?,
+    val notes: String?,
     val parts: List<PartItemResponse>?,
     @SerializedName("labor_hours")
     val laborHours: Double?
@@ -372,4 +415,119 @@ data class RepairInstruction(
     val step: Int?,
     val title: String?,
     val details: String?
+)
+
+// =====================================================
+// Guided Repair Steps Response (AI-Generated with Images)
+// =====================================================
+
+data class GuidedStepsResponse(
+    @SerializedName("job_card_id")
+    val jobCardId: String,
+    val vehicle: String?,
+    @SerializedName("total_steps")
+    val totalSteps: Int,
+    @SerializedName("total_estimated_minutes")
+    val totalEstimatedMinutes: Int?,
+    val steps: List<GuidedStepDto>
+)
+
+data class GuidedStepDto(
+    @SerializedName("step_number")
+    val stepNumber: Int,
+    @SerializedName("action_item_index")
+    val actionItemIndex: Int,
+    @SerializedName("action_item_title")
+    val actionItemTitle: String?,
+    val title: String,
+    val instruction: String,
+    @SerializedName("tool_required")
+    val toolRequired: String?,
+    @SerializedName("safety_warning")
+    val safetyWarning: String?,
+    @SerializedName("estimated_minutes")
+    val estimatedMinutes: Int?,
+    @SerializedName("photo_required")
+    val photoRequired: Boolean?,
+    @SerializedName("image_url")
+    val imageUrl: String?
+)
+
+// =====================================================
+// Vehicle Check-In & Operational Control DTOs
+// =====================================================
+
+data class PreServiceConditionResponse(
+    @SerializedName("exterior_notes")
+    val exteriorNotes: String?,
+    @SerializedName("interior_notes")
+    val interiorNotes: String?,
+    @SerializedName("body_marks")
+    val bodyMarks: List<BodyMarkResponse>?,
+    val photos: List<String>?,
+    val comments: String?
+)
+
+data class BodyMarkResponse(
+    val location: String?,
+    val type: String?,
+    val notes: String?,
+    val view: String? = null,
+    val x: Float? = null,
+    val y: Float? = null,
+    val description: String? = null,
+    val severity: String? = null,
+    @SerializedName("ai_detected")
+    val aiDetected: Boolean? = null
+)
+
+data class CompletedWorkItemResponse(
+    @SerializedName("finding_id")
+    val findingId: String?,
+    @SerializedName("action_done")
+    val actionDone: String?,
+    val notes: String?,
+    @SerializedName("completed_at")
+    val completedAt: String?
+)
+
+data class ActualPartUsedResponse(
+    @SerializedName("part_name")
+    val partName: String?,
+    @SerializedName("part_number")
+    val partNumber: String?,
+    val quantity: Int?,
+    @SerializedName("unit_price")
+    val unitPrice: Double?,
+    @SerializedName("warranty_covered")
+    val warrantyCovered: Boolean?
+)
+
+data class OldPartReturnResponse(
+    @SerializedName("part_name")
+    val partName: String?,
+    @SerializedName("returned_to_customer")
+    val returnedToCustomer: Boolean?,
+    val notes: String?
+)
+
+// =====================================================
+// Analyze Vehicle Photos Response (AI Body Diagram)
+// =====================================================
+
+data class AnalyzePhotosResponse(
+    @SerializedName("job_card_id")
+    val jobCardId: String,
+    @SerializedName("body_marks")
+    val bodyMarks: List<BodyMarkResponse>,
+    @SerializedName("condition_summary")
+    val conditionSummary: String?,
+    @SerializedName("exterior_notes")
+    val exteriorNotes: String?,
+    @SerializedName("interior_notes")
+    val interiorNotes: String?,
+    @SerializedName("photo_urls")
+    val photoUrls: List<String>?,
+    @SerializedName("damage_count")
+    val damageCount: Int?
 )

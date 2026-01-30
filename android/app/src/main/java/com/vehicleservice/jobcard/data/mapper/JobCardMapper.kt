@@ -60,7 +60,31 @@ fun JobCardResponse.toDomain(): JobCard {
         // Cost Estimation
         estimatedCostRange = estimatedCostRange?.let {
             CostRange(minInr = it.minInr, maxInr = it.maxInr)
-        }
+        },
+
+        // Vehicle Check-In Fields
+        fuelLevelAtArrival = fuelLevelAtArrival?.let {
+            try { FuelLevel.valueOf(it.uppercase()) } catch (e: Exception) { null }
+        },
+        preServiceCondition = preServiceCondition?.toDomain(),
+        expectedDeliveryAt = expectedDeliveryAt,
+
+        // Technician Acknowledgement
+        technicianAcknowledgementAt = technicianAcknowledgementAt,
+
+        // Service Closure Fields
+        completedWork = completedWork?.map { it.toDomain() },
+        partsActuallyUsed = partsActuallyUsed?.map { it.toDomain() },
+        oldPartsReturnStatus = oldPartsReturnStatus?.map { it.toDomain() },
+        testDriveCompleted = testDriveCompleted,
+        testDriveNotes = testDriveNotes,
+        warrantyType = warrantyType?.let {
+            try { WarrantyType.valueOf(it.uppercase()) } catch (e: Exception) { null }
+        },
+
+        // Delivery Fields
+        actualDeliveryAt = actualDeliveryAt,
+        deliveryAcknowledgedAt = deliveryAcknowledgedAt
     )
 }
 
@@ -121,7 +145,9 @@ fun RepairSelectionResponse.toDomain(): RepairSelection {
 
 fun InspectionFindingResponse.toDomain(): InspectionFinding {
     return InspectionFinding(
-        itemName = itemName,
+        itemName = itemName
+            ?: checklistItemId?.replace("_", " ")?.replaceFirstChar { it.uppercase() }
+            ?: "Unknown Item",
         status = try {
             InspectionStatus.valueOf(status.uppercase().replace("-", "_").replace(" ", "_"))
         } catch (e: Exception) {
@@ -129,6 +155,7 @@ fun InspectionFindingResponse.toDomain(): InspectionFinding {
         },
         reading = reading,
         severity = severity,
+        notes = notes,
         parts = parts?.map { it.toDomain() },
         laborHours = laborHours
     )
@@ -229,5 +256,88 @@ fun WorkOrderResponse.toDomain(): TechnicianWorkOrder {
                 grandTotalInr = it.grandTotalInr
             )
         }
+    )
+}
+
+// =====================================================
+// Guided Repair Steps Mappers
+// =====================================================
+fun GuidedStepsResponse.toDomain(): GuidedRepairSession {
+    return GuidedRepairSession(
+        jobCardId = jobCardId,
+        vehicle = vehicle,
+        totalSteps = totalSteps,
+        totalEstimatedMinutes = totalEstimatedMinutes,
+        steps = steps.map { it.toDomain() }
+    )
+}
+
+fun GuidedStepDto.toDomain(): GuidedStep {
+    return GuidedStep(
+        stepNumber = stepNumber,
+        actionItemIndex = actionItemIndex,
+        actionItemTitle = actionItemTitle,
+        title = title,
+        instruction = instruction,
+        toolRequired = toolRequired,
+        safetyWarning = safetyWarning,
+        estimatedMinutes = estimatedMinutes,
+        photoRequired = photoRequired ?: false,
+        imageUrl = imageUrl
+    )
+}
+
+// =====================================================
+// Vehicle Check-In & Operational Control Mappers
+// =====================================================
+
+fun PreServiceConditionResponse.toDomain(): PreServiceCondition {
+    return PreServiceCondition(
+        exteriorNotes = exteriorNotes,
+        interiorNotes = interiorNotes,
+        bodyMarks = bodyMarks?.map { it.toDomain() },
+        photos = photos,
+        comments = comments
+    )
+}
+
+fun BodyMarkResponse.toDomain(): BodyMark {
+    return BodyMark(
+        location = location,
+        type = type,
+        notes = notes,
+        view = view,
+        x = x,
+        y = y,
+        description = description,
+        severity = severity,
+        aiDetected = aiDetected ?: false
+    )
+}
+
+fun CompletedWorkItemResponse.toDomain(): CompletedWorkItem {
+    return CompletedWorkItem(
+        findingId = findingId,
+        actionDone = actionDone,
+        notes = notes,
+        completedAt = completedAt
+    )
+}
+
+fun ActualPartUsedResponse.toDomain(): ActualPartUsed {
+    return ActualPartUsed(
+        partName = partName,
+        partNumber = partNumber,
+        quantity = quantity,
+        unitPrice = unitPrice,
+        warrantyCovered = warrantyCovered
+    )
+}
+
+fun OldPartReturnResponse.toDomain(): OldPartReturn {
+    return OldPartReturn(
+        partName = partName,
+        returnedToCustomer = returnedToCustomer,
+        notes = notes
     )
 }

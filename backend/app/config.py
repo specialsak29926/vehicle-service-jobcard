@@ -81,7 +81,7 @@ class Settings(BaseSettings):
     VLM_ENABLED: bool = True  # Enable/disable VLM processing
     RUNPOD_VLM_ENDPOINT_URL: str = ""  # RunPod Qwen-VL endpoint
     RUNPOD_VLM_API_KEY: str = ""  # Can be same as RUNPOD_API_KEY or separate
-    RUNPOD_VLM_MODEL_NAME: str = "Qwen/Qwen2-VL-7B-Instruct"  # 2B/7B/72B
+    RUNPOD_VLM_MODEL_NAME: str = "Qwen/Qwen3-VL-8B-Instruct"
     VLM_MAX_TOKENS: int = 2048
     VLM_TEMPERATURE: float = 0.1
     VLM_TIMEOUT_SECONDS: int = 180  # Longer timeout for image processing
@@ -97,6 +97,11 @@ class Settings(BaseSettings):
     # Conversation Settings
     CONVERSATION_SESSION_TIMEOUT_MINUTES: int = 30  # Auto-expire inactive sessions
     CONVERSATION_MAX_AUDIO_DURATION_SECONDS: int = 60  # Max per response
+
+    # Gemini Image Generation (for guided repair step illustrations)
+    GEMINI_API_KEY: str = ""
+    GEMINI_IMAGE_MODEL: str = "gemini-2.0-flash-exp"  # Free tier: 500 images/day
+    GEMINI_IMAGE_TIMEOUT_SECONDS: int = 30
 
     # Diagnosis Settings
     DEFAULT_LABOR_RATE_INR: float = 500.0

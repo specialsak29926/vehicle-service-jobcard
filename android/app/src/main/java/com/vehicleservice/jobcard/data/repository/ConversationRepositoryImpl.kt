@@ -7,6 +7,7 @@ import com.vehicleservice.jobcard.data.remote.dto.ConversationStartRequest
 import com.vehicleservice.jobcard.domain.model.ConversationComplete
 import com.vehicleservice.jobcard.domain.model.ConversationSession
 import com.vehicleservice.jobcard.domain.model.ConversationStatus
+import com.vehicleservice.jobcard.domain.model.ProcessingStatus
 import com.vehicleservice.jobcard.domain.repository.ConversationRepository
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
@@ -135,6 +136,50 @@ class ConversationRepositoryImpl @Inject constructor(
                 }
             } else {
                 Resource.Error(response.message() ?: "Failed to complete conversation", response.code())
+            }
+        } catch (e: Exception) {
+            Resource.Error(e.message ?: "Network error")
+        }
+    }
+
+    override suspend fun submitPhotos(sessionId: String, photos: List<File>): Resource<ConversationSession> {
+        return try {
+            val photoParts = photos.mapIndexed { index, file ->
+                MultipartBody.Part.createFormData(
+                    "photos",
+                    file.name,
+                    file.asRequestBody("image/jpeg".toMediaTypeOrNull())
+                )
+            }
+
+            val response = conversationApi.submitPhotos(sessionId, photoParts)
+            if (response.isSuccessful) {
+                val body = response.body()
+                if (body != null) {
+                    Resource.Success(body.toDomain())
+                } else {
+                    Resource.Error("Empty response")
+                }
+            } else {
+                Resource.Error(response.message() ?: "Failed to submit photos", response.code())
+            }
+        } catch (e: Exception) {
+            Resource.Error(e.message ?: "Network error")
+        }
+    }
+
+    override suspend fun getProcessingStatus(sessionId: String): Resource<ProcessingStatus> {
+        return try {
+            val response = conversationApi.getProcessingStatus(sessionId)
+            if (response.isSuccessful) {
+                val body = response.body()
+                if (body != null) {
+                    Resource.Success(body.toDomain())
+                } else {
+                    Resource.Error("Empty response")
+                }
+            } else {
+                Resource.Error(response.message() ?: "Failed to get processing status", response.code())
             }
         } catch (e: Exception) {
             Resource.Error(e.message ?: "Network error")

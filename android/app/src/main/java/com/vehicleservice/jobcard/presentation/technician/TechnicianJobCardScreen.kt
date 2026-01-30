@@ -23,7 +23,8 @@ import com.vehicleservice.jobcard.domain.model.*
 @Composable
 fun TechnicianJobCardScreen(
     viewModel: TechnicianJobCardViewModel = hiltViewModel(),
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    onNavigateToGuidedRepair: (String) -> Unit = {}
 ) {
     val state by viewModel.state.collectAsState()
 
@@ -101,6 +102,9 @@ fun TechnicianJobCardScreen(
                 WorkOrderContent(
                     state = state,
                     onCompleteInspection = viewModel::completeInspection,
+                    onStartGuidedRepair = {
+                        state.jobCard?.id?.let { onNavigateToGuidedRepair(it) }
+                    },
                     modifier = Modifier.padding(paddingValues)
                 )
             }
@@ -135,6 +139,7 @@ fun TechnicianJobCardScreen(
 private fun WorkOrderContent(
     state: TechnicianJobCardState,
     onCompleteInspection: () -> Unit,
+    onStartGuidedRepair: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val jobCard = state.jobCard ?: return
@@ -705,7 +710,31 @@ private fun WorkOrderContent(
         }
 
         // ═══════════════════════════════════════════════════════════════
-        // SECTION 9: MARK AS COMPLETE BUTTON
+        // SECTION 9: START GUIDED REPAIR BUTTON
+        // ═══════════════════════════════════════════════════════════════
+        item {
+            Spacer(modifier = Modifier.height(8.dp))
+
+            OutlinedButton(
+                onClick = onStartGuidedRepair,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.primary
+                )
+            ) {
+                Icon(Icons.Default.PlayArrow, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    "Start Guided Repair",
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+        }
+
+        // ═══════════════════════════════════════════════════════════════
+        // SECTION 10: MARK AS COMPLETE BUTTON
         // ═══════════════════════════════════════════════════════════════
         item {
             Spacer(modifier = Modifier.height(8.dp))

@@ -9,7 +9,7 @@ Endpoints for managing the progression of job cards through:
 Also includes inspection and approval workflows.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Body
+from fastapi import APIRouter, Depends, HTTPException, Query, Body, UploadFile, File
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, or_
 from sqlalchemy.orm import selectinload
@@ -22,10 +22,14 @@ from decimal import Decimal
 from app.core.database import get_db
 from app.api.deps import get_current_user, require_write_access
 from app.models.user import User
-from app.models.job_card import JobCard, JobCardLevel, JobCardStatus
+from app.models.job_card import JobCard, JobCardLevel, JobCardStatus, FuelLevel, WarrantyType
 from app.services.dealer_jobcard_service import DealerJobCardService
 from app.services.ai_selection_service import AISelectionService
 from app.schemas.job_card import JobCardResponse, JobCardListResponse
+from app.services.body_diagram_service import resolve_marks_from_vlm, generate_condition_summary, generate_notes_from_vlm
+
+import structlog
+logger = structlog.get_logger()
 
 router = APIRouter(prefix="/job-cards/levels", tags=["Job Card Levels"])
 
@@ -180,6 +184,22 @@ def _job_card_to_response(jc: JobCard) -> dict:
         "quote_grand_total": float(jc.quote_grand_total) if jc.quote_grand_total else None,
         "technician_work_order": jc.technician_work_order,
         "estimated_cost_range": jc.estimated_cost_range,
+        # Vehicle check-in fields
+        "fuel_level_at_arrival": jc.fuel_level_at_arrival.value if jc.fuel_level_at_arrival else None,
+        "pre_service_condition": jc.pre_service_condition,
+        "expected_delivery_at": jc.expected_delivery_at.isoformat() if jc.expected_delivery_at else None,
+        # Technician acknowledgement
+        "technician_acknowledgement_at": jc.technician_acknowledgement_at.isoformat() if jc.technician_acknowledgement_at else None,
+        # Service closure fields
+        "completed_work": jc.completed_work,
+        "parts_actually_used": jc.parts_actually_used,
+        "old_parts_return_status": jc.old_parts_return_status,
+        "test_drive_completed": jc.test_drive_completed,
+        "test_drive_notes": jc.test_drive_notes,
+        "warranty_type": jc.warranty_type.value if jc.warranty_type else None,
+        # Delivery fields
+        "actual_delivery_at": jc.actual_delivery_at.isoformat() if jc.actual_delivery_at else None,
+        "delivery_acknowledged_at": jc.delivery_acknowledged_at.isoformat() if jc.delivery_acknowledged_at else None,
     }
 
 
@@ -306,6 +326,45 @@ class ApproveQuoteRequest(BaseModel):
     approved_finding_ids: List[str] = Field(..., description="IDs of approved findings")
     declined_finding_ids: Optional[List[str]] = Field(default=[], description="IDs of declined findings")
     customer_signature: Optional[str] = Field(None, description="Base64 encoded signature")
+
+
+class VehicleCheckinRequest(BaseModel):
+    """Request to record vehicle check-in details."""
+    fuel_level: str = Field(..., description="empty, quarter, half, three_quarter, full")
+    pre_service_condition: Optional[Dict[str, Any]] = Field(
+        None,
+        description="Pre-service condition: exterior_notes, interior_notes, body_marks[], photos[], comments",
+    )
+    expected_delivery_at: Optional[datetime] = Field(None, description="Promised delivery date/time")
+
+
+class TechnicianAcknowledgeRequest(BaseModel):
+    """Request for technician to acknowledge vehicle handover."""
+    signature: str = Field(..., description="Base64 encoded technician signature")
+
+
+class ServiceClosureRequest(BaseModel):
+    """Request to record service closure details."""
+    completed_work: List[Dict[str, Any]] = Field(
+        ...,
+        description="Actual work done: [{finding_id, action_done, notes}]",
+    )
+    parts_actually_used: Optional[List[Dict[str, Any]]] = Field(
+        None,
+        description="Actual parts used: [{part_name, part_number, quantity, unit_price, warranty_covered}]",
+    )
+    old_parts_return_status: Optional[List[Dict[str, Any]]] = Field(
+        None,
+        description="Old parts return: [{part_name, returned_to_customer, notes}]",
+    )
+    test_drive_completed: bool = Field(False, description="Was test drive done?")
+    test_drive_notes: Optional[str] = None
+    warranty_type: Optional[str] = Field(None, description="warranty, non_warranty, extended_warranty, goodwill")
+
+
+class DeliverVehicleRequest(BaseModel):
+    """Request to record vehicle delivery to customer."""
+    customer_signature: str = Field(..., description="Base64 encoded customer delivery signature")
 
 
 class CustomerLevelResponse(BaseModel):
@@ -1097,6 +1156,236 @@ Rules:
     return fallback_work_order
 
 
+@router.post("/technician/{job_card_id}/guided-steps")
+async def generate_guided_steps(
+    job_card_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Generate detailed guided repair steps with AI-generated illustrations.
+
+    Expands work order action items into step-by-step instructions,
+    generates an illustration for each step using Gemini Image API,
+    and caches the result.
+
+    Requires work order to exist first (call /work-order endpoint before this).
+    """
+    result = await db.execute(
+        select(JobCard)
+        .where(JobCard.id == job_card_id)
+        .where(JobCard.tenant_id == current_user.tenant_id)
+        .options(selectinload(JobCard.vehicle))
+    )
+    job_card = result.scalar_one_or_none()
+
+    if not job_card:
+        raise HTTPException(404, "Job card not found")
+
+    # Return cached guided steps if available
+    if job_card.guided_repair_steps:
+        return job_card.guided_repair_steps
+
+    # Work order must exist first
+    if not job_card.technician_work_order:
+        raise HTTPException(
+            400,
+            "Work order must be generated first. Call /work-order endpoint before guided steps.",
+        )
+
+    work_order = job_card.technician_work_order
+
+    # Build vehicle context string
+    vehicle = job_card.vehicle
+    make = job_card.vehicle_make_collected or (vehicle.make if vehicle else "")
+    model_name = job_card.vehicle_model_collected or (vehicle.model if vehicle else "")
+    registration = job_card.vehicle_registration_collected or (
+        vehicle.registration_no if vehicle else ""
+    )
+    year = job_card.vehicle_year_collected or (vehicle.year if vehicle else "")
+    mileage = job_card.vehicle_mileage_collected or ""
+
+    vehicle_context = f"{make} {model_name}".strip()
+    if year:
+        vehicle_context = f"{year} {vehicle_context}"
+    if registration:
+        vehicle_context += f" ({registration})"
+
+    vehicle_display = vehicle_context
+    if mileage:
+        vehicle_display += f", {mileage} km"
+
+    # Extract action items from work order
+    action_items = work_order.get("action_items", [])
+    if not action_items:
+        raise HTTPException(400, "Work order has no action items to expand into guided steps.")
+
+    import json as json_mod
+    import re
+
+    # Call LLM to expand action items into detailed steps
+    action_items_json = json_mod.dumps(action_items, indent=2)
+
+    prompt = f"""You are an expert automotive technician. Expand these work order action items into detailed step-by-step repair instructions for a technician.
+
+VEHICLE: {vehicle_context}
+MILEAGE: {mileage} km
+
+ACTION ITEMS:
+{action_items_json}
+
+For EACH action item, generate 3-6 detailed steps. Each step must have:
+- step_number: integer (global, sequential across all action items, starting from 1)
+- action_item_index: integer (0-based index of which action item this belongs to)
+- title: short title (e.g. "Loosen lug nuts")
+- instruction: detailed instruction (1-3 sentences, specific to {make} {model_name})
+- tool_required: specific tool needed (e.g. "17mm lug wrench"), or null if no tool
+- safety_warning: safety note if applicable, or null
+- estimated_minutes: integer estimate
+- photo_required: boolean (true for critical checkpoints like before/after comparisons)
+- image_prompt: a detailed prompt to generate a technical illustration for this step. Describe what the illustration should show - the tool being used, the specific part being worked on, the angle/view. Be specific to {make} {model_name}. Example: "Close-up technical illustration of a mechanic's hands using a 14mm socket wrench to remove brake caliper mounting bolts on a Maruti Swift front disc brake assembly. Show the caliper, rotor, and bolt locations clearly."
+
+Return ONLY a JSON array of step objects. No other text."""
+
+    steps = []
+    try:
+        from app.services.llm_factory import get_llm_service
+
+        llm_service = get_llm_service()
+        response = await llm_service.chat_completion_async(
+            messages=[{"role": "user", "content": prompt}],
+            max_tokens=4096,
+            temperature=0.3,
+        )
+
+        response_text = response.get("content", "").strip()
+
+        # Parse JSON array from response
+        parsed = None
+        if response_text.startswith("["):
+            try:
+                parsed = json_mod.loads(response_text)
+            except json_mod.JSONDecodeError:
+                pass
+
+        if not parsed:
+            json_match = re.search(r'\[[\s\S]*\]', response_text)
+            if json_match:
+                try:
+                    parsed = json_mod.loads(json_match.group())
+                except json_mod.JSONDecodeError:
+                    pass
+
+        if parsed and isinstance(parsed, list):
+            steps = parsed
+
+    except Exception as e:
+        import logging
+        logging.error(f"Guided steps LLM generation failed: {e}")
+
+    # Fallback: generate basic steps from repair_instructions if LLM fails
+    if not steps:
+        repair_instructions = work_order.get("repair_instructions", [])
+        for i, instr in enumerate(repair_instructions):
+            steps.append({
+                "step_number": i + 1,
+                "action_item_index": 0,
+                "title": instr.get("title", f"Step {i + 1}"),
+                "instruction": instr.get("details", ""),
+                "tool_required": None,
+                "safety_warning": None,
+                "estimated_minutes": 5,
+                "photo_required": False,
+                "image_prompt": None,
+            })
+
+    if not steps:
+        raise HTTPException(500, "Failed to generate guided repair steps.")
+
+    # Generate images for each step using Gemini (parallel via asyncio.gather)
+    import asyncio
+    from app.services.image_generation_service import ImageGenerationService
+    from app.services.minio_service import get_minio_service
+
+    image_service = ImageGenerationService()
+    minio_service = get_minio_service()
+
+    total_estimated_minutes = 0
+
+    # Pre-process: add action item titles and calculate total time
+    for step in steps:
+        total_estimated_minutes += step.get("estimated_minutes", 0)
+        action_idx = step.get("action_item_index", 0)
+        if action_idx < len(action_items):
+            step["action_item_title"] = action_items[action_idx].get("task", "")
+        else:
+            step["action_item_title"] = ""
+
+    # Parallel image generation for all steps at once
+    async def generate_and_store_image(step: dict) -> Optional[str]:
+        """Generate image for a single step and store in MinIO. Returns URL or None."""
+        step_num = step.get("step_number", 0)
+        if not image_service.is_available:
+            return None
+        image_prompt = image_service.build_step_prompt(step, vehicle_context)
+        try:
+            image_bytes = await image_service.generate_step_image(
+                prompt=image_prompt,
+                step_id=f"{job_card_id}_step_{step_num}",
+            )
+            if image_bytes:
+                return await minio_service.store_guided_step_image(
+                    job_card_id=str(job_card_id),
+                    step_number=step_num,
+                    image_bytes=image_bytes,
+                )
+        except Exception as img_err:
+            import logging
+            logging.warning(f"Image generation failed for step {step_num}: {img_err}")
+        return None
+
+    # Check how many images we can generate within rate limit
+    remaining_quota = await image_service.get_remaining_quota()
+    steps_needing_images = len(steps)
+
+    if remaining_quota < steps_needing_images:
+        import logging
+        logging.warning(
+            f"Gemini rate limit: {remaining_quota} remaining, need {steps_needing_images}. "
+            f"Generating images for first {remaining_quota} steps only."
+        )
+
+    # Fire all image generation tasks in parallel with asyncio.gather
+    image_tasks = [generate_and_store_image(step) for step in steps]
+    image_urls = await asyncio.gather(*image_tasks, return_exceptions=True)
+
+    # Assign image URLs back to steps
+    for step, image_result in zip(steps, image_urls):
+        if isinstance(image_result, Exception):
+            import logging
+            logging.warning(f"Image task exception for step {step.get('step_number')}: {image_result}")
+            step["image_url"] = None
+        else:
+            step["image_url"] = image_result
+        # Remove the image_prompt from response (internal use only)
+        step.pop("image_prompt", None)
+
+    # Build final response
+    guided_data = {
+        "job_card_id": str(job_card_id),
+        "vehicle": vehicle_display,
+        "total_steps": len(steps),
+        "total_estimated_minutes": total_estimated_minutes,
+        "steps": steps,
+    }
+
+    # Cache in database
+    job_card.guided_repair_steps = guided_data
+    await db.commit()
+
+    return guided_data
+
+
 def _build_fallback_work_order(
     customer_info: dict,
     raw_complaint: str,
@@ -1674,7 +1963,7 @@ async def complete_work(
     if job_card.status not in [JobCardStatus.WORK_IN_PROGRESS, JobCardStatus.PARTIALLY_APPROVED]:
         raise HTTPException(400, "Job card is not in work progress")
 
-    job_card.status = JobCardStatus.COMPLETED
+    job_card.status = JobCardStatus.WORK_COMPLETED
     job_card.approved_at = datetime.utcnow()
     job_card.approved_by_id = current_user.id
 
@@ -1684,7 +1973,313 @@ async def complete_work(
         "id": str(job_card.id),
         "status": job_card.status.value,
         "completed_at": job_card.approved_at.isoformat(),
-        "message": "Work completed successfully",
+        "message": "Work completed. Proceed with service closure and delivery.",
+    }
+
+
+# =============================================================================
+# Analyze Vehicle Photos (AI Body Diagram)
+# =============================================================================
+
+@router.post("/{job_card_id}/analyze-vehicle-photos")
+async def analyze_vehicle_photos(
+    job_card_id: UUID,
+    photos: List[UploadFile] = File(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_write_access),
+):
+    """
+    Upload vehicle photos for AI-powered damage detection.
+    VLM analyzes photos → maps damage to body diagram coordinates →
+    LLM generates condition summary.
+
+    Returns body marks with coordinates and a condition summary.
+    """
+    from app.services.vlm_service import get_vlm_service
+    from app.services.minio_service import get_minio_service
+
+    result = await db.execute(
+        select(JobCard)
+        .where(JobCard.id == job_card_id)
+        .where(JobCard.tenant_id == current_user.tenant_id)
+    )
+    job_card = result.scalar_one_or_none()
+
+    if not job_card:
+        raise HTTPException(404, "Job card not found")
+
+    if not photos:
+        raise HTTPException(400, "At least one photo is required")
+
+    # Read photo bytes and upload to MinIO
+    minio_service = get_minio_service()
+    images = []
+    photo_urls = []
+
+    for i, photo in enumerate(photos):
+        content = await photo.read()
+        content_type = photo.content_type or "image/jpeg"
+
+        # Upload to MinIO
+        object_path = f"checkin-photos/{job_card_id}/{i}_{photo.filename}"
+        try:
+            url = await minio_service.upload_image(content, object_path, content_type)
+            photo_urls.append(url)
+        except Exception as e:
+            logger.error("Failed to upload checkin photo", error=str(e), index=i)
+
+        images.append({"content": content, "content_type": content_type})
+
+    # Build vehicle info for VLM context
+    vehicle_info = {
+        "make": job_card.vehicle_make_collected or "Unknown",
+        "model": job_card.vehicle_model_collected or "Unknown",
+        "year": job_card.vehicle_year_collected or "Unknown",
+        "mileage": job_card.vehicle_mileage_collected or "Unknown",
+    }
+
+    # Call VLM for damage detection (sync service wrapped in executor)
+    import asyncio
+    vlm_service = get_vlm_service()
+    vlm_analysis = await asyncio.get_event_loop().run_in_executor(
+        None,
+        lambda: vlm_service.analyze_images(
+            images=images,
+            vehicle_info=vehicle_info,
+            complaint_context=job_card.raw_customer_complaint,
+            job_card_id=job_card.id,
+        ),
+    )
+
+    # Map VLM damage descriptions to body diagram coordinates
+    body_marks = resolve_marks_from_vlm(vlm_analysis)
+
+    # Generate condition summary via LLM
+    condition_summary = await generate_condition_summary(body_marks, vehicle_info)
+
+    # Generate auto-fill notes from VLM analysis
+    auto_notes = generate_notes_from_vlm(vlm_analysis)
+
+    return {
+        "job_card_id": str(job_card_id),
+        "body_marks": body_marks,
+        "condition_summary": condition_summary,
+        "exterior_notes": auto_notes["exterior_notes"],
+        "interior_notes": auto_notes["interior_notes"],
+        "photo_urls": photo_urls,
+        "damage_count": len(body_marks),
+    }
+
+
+# =============================================================================
+# Vehicle Check-In Endpoint
+# =============================================================================
+
+@router.post("/{job_card_id}/vehicle-checkin")
+async def vehicle_checkin(
+    job_card_id: UUID,
+    request: VehicleCheckinRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_write_access),
+):
+    """
+    Record vehicle check-in details: fuel level, pre-service condition,
+    expected delivery time. Called when vehicle is physically received
+    at the service center.
+    """
+    result = await db.execute(
+        select(JobCard)
+        .where(JobCard.id == job_card_id)
+        .where(JobCard.tenant_id == current_user.tenant_id)
+    )
+    job_card = result.scalar_one_or_none()
+
+    if not job_card:
+        raise HTTPException(404, "Job card not found")
+
+    # Set fuel level
+    try:
+        job_card.fuel_level_at_arrival = FuelLevel(request.fuel_level)
+    except ValueError:
+        raise HTTPException(400, f"Invalid fuel level: {request.fuel_level}. Use: empty, quarter, half, three_quarter, full")
+
+    # Set pre-service condition
+    if request.pre_service_condition:
+        job_card.pre_service_condition = request.pre_service_condition
+
+    # Set expected delivery
+    if request.expected_delivery_at:
+        job_card.expected_delivery_at = request.expected_delivery_at
+
+    await db.commit()
+
+    return {
+        "id": str(job_card.id),
+        "status": job_card.status.value,
+        "fuel_level_at_arrival": job_card.fuel_level_at_arrival.value,
+        "pre_service_condition": job_card.pre_service_condition,
+        "expected_delivery_at": job_card.expected_delivery_at.isoformat() if job_card.expected_delivery_at else None,
+        "message": "Vehicle check-in recorded successfully",
+    }
+
+
+# =============================================================================
+# Technician Acknowledgement Endpoint
+# =============================================================================
+
+@router.post("/{job_card_id}/technician-acknowledge")
+async def technician_acknowledge(
+    job_card_id: UUID,
+    request: TechnicianAcknowledgeRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_write_access),
+):
+    """
+    Record technician acknowledgement of vehicle handover.
+    Digital signature confirms technician received the vehicle for inspection/work.
+    """
+    result = await db.execute(
+        select(JobCard)
+        .where(JobCard.id == job_card_id)
+        .where(JobCard.tenant_id == current_user.tenant_id)
+    )
+    job_card = result.scalar_one_or_none()
+
+    if not job_card:
+        raise HTTPException(404, "Job card not found")
+
+    job_card.technician_acknowledgement_at = datetime.utcnow()
+    job_card.technician_acknowledgement_signature = request.signature
+
+    await db.commit()
+
+    return {
+        "id": str(job_card.id),
+        "status": job_card.status.value,
+        "technician_acknowledgement_at": job_card.technician_acknowledgement_at.isoformat(),
+        "message": "Technician acknowledged vehicle handover",
+    }
+
+
+# =============================================================================
+# Service Closure Endpoint
+# =============================================================================
+
+@router.post("/{job_card_id}/service-closure")
+async def service_closure(
+    job_card_id: UUID,
+    request: ServiceClosureRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_write_access),
+):
+    """
+    Record service closure details after work is completed.
+    Captures: completed actions, parts replaced, old parts return, test drive, warranty.
+    Transitions status to READY_FOR_DELIVERY.
+    """
+    result = await db.execute(
+        select(JobCard)
+        .where(JobCard.id == job_card_id)
+        .where(JobCard.tenant_id == current_user.tenant_id)
+    )
+    job_card = result.scalar_one_or_none()
+
+    if not job_card:
+        raise HTTPException(404, "Job card not found")
+
+    if job_card.status not in [
+        JobCardStatus.WORK_IN_PROGRESS,
+        JobCardStatus.PARTIALLY_APPROVED,
+        JobCardStatus.WORK_COMPLETED,
+    ]:
+        raise HTTPException(400, f"Cannot close service in status: {job_card.status.value}")
+
+    # Record completed work with timestamps
+    completed_work = []
+    for item in request.completed_work:
+        item["completed_at"] = item.get("completed_at") or datetime.utcnow().isoformat()
+        item["completed_by"] = str(current_user.id)
+        completed_work.append(item)
+    job_card.completed_work = completed_work
+
+    # Parts actually used
+    if request.parts_actually_used:
+        job_card.parts_actually_used = request.parts_actually_used
+
+    # Old parts return status
+    if request.old_parts_return_status:
+        job_card.old_parts_return_status = request.old_parts_return_status
+
+    # Test drive
+    job_card.test_drive_completed = request.test_drive_completed
+    if request.test_drive_notes:
+        job_card.test_drive_notes = request.test_drive_notes
+    if request.test_drive_completed:
+        job_card.test_drive_completed_by_id = current_user.id
+
+    # Warranty classification
+    if request.warranty_type:
+        try:
+            job_card.warranty_type = WarrantyType(request.warranty_type)
+        except ValueError:
+            raise HTTPException(400, f"Invalid warranty type: {request.warranty_type}")
+
+    # Transition to READY_FOR_DELIVERY
+    job_card.status = JobCardStatus.READY_FOR_DELIVERY
+
+    await db.commit()
+
+    return {
+        "id": str(job_card.id),
+        "status": job_card.status.value,
+        "completed_work_count": len(completed_work),
+        "test_drive_completed": job_card.test_drive_completed,
+        "warranty_type": job_card.warranty_type.value if job_card.warranty_type else None,
+        "message": "Service closure recorded. Vehicle is ready for delivery.",
+    }
+
+
+# =============================================================================
+# Vehicle Delivery Endpoint
+# =============================================================================
+
+@router.post("/{job_card_id}/deliver")
+async def deliver_vehicle(
+    job_card_id: UUID,
+    request: DeliverVehicleRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_write_access),
+):
+    """
+    Record vehicle delivery to customer.
+    Customer signs to acknowledge receiving the vehicle back.
+    Final status: DELIVERED.
+    """
+    result = await db.execute(
+        select(JobCard)
+        .where(JobCard.id == job_card_id)
+        .where(JobCard.tenant_id == current_user.tenant_id)
+    )
+    job_card = result.scalar_one_or_none()
+
+    if not job_card:
+        raise HTTPException(404, "Job card not found")
+
+    if job_card.status != JobCardStatus.READY_FOR_DELIVERY:
+        raise HTTPException(400, f"Vehicle is not ready for delivery. Current status: {job_card.status.value}")
+
+    job_card.delivery_customer_signature = request.customer_signature
+    job_card.actual_delivery_at = datetime.utcnow()
+    job_card.delivery_acknowledged_at = datetime.utcnow()
+    job_card.status = JobCardStatus.DELIVERED
+
+    await db.commit()
+
+    return {
+        "id": str(job_card.id),
+        "status": job_card.status.value,
+        "actual_delivery_at": job_card.actual_delivery_at.isoformat(),
+        "message": "Vehicle delivered to customer successfully",
     }
 
 

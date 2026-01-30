@@ -34,7 +34,9 @@ import com.vehicleservice.jobcard.presentation.dealer.DealerJobCardScreen
 import com.vehicleservice.jobcard.presentation.technician.TechnicianDashboardScreen
 import com.vehicleservice.jobcard.presentation.conversation.ConversationScreen
 import com.vehicleservice.jobcard.presentation.demo.DemoDashboardScreen
+import com.vehicleservice.jobcard.presentation.technician.GuidedRepairScreen
 import com.vehicleservice.jobcard.presentation.technician.TechnicianJobCardScreen
+import com.vehicleservice.jobcard.presentation.checkin.VehicleCheckinScreen
 import com.vehicleservice.jobcard.domain.model.UserRole
 
 @Composable
@@ -283,7 +285,10 @@ fun NavGraph() {
             arguments = listOf(navArgument("id") { type = NavType.StringType })
         ) {
             DealerJobCardScreen(
-                onNavigateBack = { navController.popBackStack() }
+                onNavigateBack = { navController.popBackStack() },
+                onNavigateToCheckin = { id ->
+                    navController.navigate(Screen.VehicleCheckin.createRoute(id))
+                }
             )
         }
 
@@ -370,6 +375,29 @@ fun NavGraph() {
             arguments = listOf(navArgument("id") { type = NavType.StringType })
         ) {
             TechnicianJobCardScreen(
+                onNavigateBack = { navController.popBackStack() },
+                onNavigateToGuidedRepair = { id ->
+                    navController.navigate(Screen.GuidedRepair.createRoute(id))
+                }
+            )
+        }
+
+        // Guided Repair step-by-step walkthrough
+        composable(
+            route = Screen.GuidedRepair.route,
+            arguments = listOf(navArgument("id") { type = NavType.StringType })
+        ) {
+            GuidedRepairScreen(
+                onNavigateBack = { navController.popBackStack() }
+            )
+        }
+
+        // Vehicle Check-In with body diagram
+        composable(
+            route = Screen.VehicleCheckin.route,
+            arguments = listOf(navArgument("id") { type = NavType.StringType })
+        ) {
+            VehicleCheckinScreen(
                 onNavigateBack = { navController.popBackStack() }
             )
         }

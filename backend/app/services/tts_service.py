@@ -8,7 +8,6 @@ Supports natural English/Hindi voices.
 import asyncio
 import structlog
 from typing import Optional
-from enum import Enum
 from io import BytesIO
 
 import edge_tts
@@ -17,28 +16,6 @@ from app.config import get_settings
 
 settings = get_settings()
 logger = structlog.get_logger()
-
-
-class TTSVoice(str, Enum):
-    """Available TTS voice presets."""
-    # Hindi voices
-    HINDI_FEMALE_SWARA = "hi-IN-SwaraNeural"      # Female (natural, recommended)
-    HINDI_MALE_MADHUR = "hi-IN-MadhurNeural"      # Male (natural)
-
-    # English (Indian accent) voices
-    ENGLISH_IN_FEMALE_NEERJA = "en-IN-NeerjaNeural"   # Female Indian English
-    ENGLISH_IN_MALE_PRABHAT = "en-IN-PrabhatNeural"   # Male Indian English
-
-    # English (US) voices
-    ENGLISH_US_FEMALE_JENNY = "en-US-JennyNeural"     # Female US
-    ENGLISH_US_MALE_GUY = "en-US-GuyNeural"           # Male US
-
-
-class TTSLanguage(str, Enum):
-    """Supported TTS languages."""
-    HINDI = "hi-IN"
-    ENGLISH_IN = "en-IN"
-    ENGLISH_US = "en-US"
 
 
 # Map simple language codes to voices
@@ -147,131 +124,6 @@ class TTSService:
             logger.error("TTS synthesis error", error=str(e))
             raise RuntimeError(f"TTS synthesis failed: {e}")
 
-    async def synthesize_with_subtitles(
-        self,
-        text: str,
-        language: Optional[str] = None,
-        voice: Optional[str] = None,
-    ) -> tuple[bytes, list[dict]]:
-        """
-        Synthesize speech and get word-level timestamps.
-
-        Returns:
-            Tuple of (audio_bytes, subtitles)
-            subtitles is a list of {"text": str, "start": float, "end": float}
-        """
-        lang = language or self.default_language
-        voice_name = voice or DEFAULT_VOICES.get(lang, "en-IN-NeerjaNeural")
-
-        try:
-            communicate = edge_tts.Communicate(text=text, voice=voice_name)
-
-            audio_data = BytesIO()
-            subtitles = []
-
-            async for chunk in communicate.stream():
-                if chunk["type"] == "audio":
-                    audio_data.write(chunk["data"])
-                elif chunk["type"] == "WordBoundary":
-                    subtitles.append({
-                        "text": chunk["text"],
-                        "start": chunk["offset"] / 10000000,  # Convert to seconds
-                        "end": (chunk["offset"] + chunk["duration"]) / 10000000,
-                    })
-
-            return audio_data.getvalue(), subtitles
-
-        except Exception as e:
-            logger.error("TTS synthesis error", error=str(e))
-            raise RuntimeError(f"TTS synthesis failed: {e}")
-
-    async def synthesize_to_file(
-        self,
-        text: str,
-        output_path: str,
-        language: Optional[str] = None,
-        voice: Optional[str] = None,
-    ) -> str:
-        """
-        Synthesize speech and save to file.
-
-        Args:
-            text: Text to synthesize
-            output_path: Path to save the audio file
-            language: Language code
-            voice: Voice name
-
-        Returns:
-            Path to the saved audio file
-        """
-        audio_bytes = await self.synthesize(text, language, voice)
-
-        with open(output_path, "wb") as f:
-            f.write(audio_bytes)
-
-        return output_path
-
-    def get_available_voices(self) -> list[dict]:
-        """Get list of available voice presets for Hindi/English."""
-        return [
-            # Hindi voices
-            {
-                "id": TTSVoice.HINDI_FEMALE_SWARA.value,
-                "name": "Swara (Hindi Female)",
-                "language": "hi-IN",
-                "description": "Natural Hindi female voice - best for Hinglish",
-            },
-            {
-                "id": TTSVoice.HINDI_MALE_MADHUR.value,
-                "name": "Madhur (Hindi Male)",
-                "language": "hi-IN",
-                "description": "Natural Hindi male voice",
-            },
-            # English (Indian) voices
-            {
-                "id": TTSVoice.ENGLISH_IN_FEMALE_NEERJA.value,
-                "name": "Neerja (English-Indian Female)",
-                "language": "en-IN",
-                "description": "Indian English female voice",
-            },
-            {
-                "id": TTSVoice.ENGLISH_IN_MALE_PRABHAT.value,
-                "name": "Prabhat (English-Indian Male)",
-                "language": "en-IN",
-                "description": "Indian English male voice",
-            },
-            # English (US) voices
-            {
-                "id": TTSVoice.ENGLISH_US_FEMALE_JENNY.value,
-                "name": "Jenny (English-US Female)",
-                "language": "en-US",
-                "description": "US English female voice",
-            },
-            {
-                "id": TTSVoice.ENGLISH_US_MALE_GUY.value,
-                "name": "Guy (English-US Male)",
-                "language": "en-US",
-                "description": "US English male voice",
-            },
-        ]
-
-    @staticmethod
-    async def list_all_voices() -> list[dict]:
-        """List all available voices from Edge TTS."""
-        try:
-            voices = await edge_tts.list_voices()
-            return [
-                {
-                    "name": v["Name"],
-                    "short_name": v["ShortName"],
-                    "language": v["Locale"],
-                    "gender": v["Gender"],
-                }
-                for v in voices
-            ]
-        except Exception as e:
-            logger.error("Failed to list voices", error=str(e))
-            return []
 
 
 # Singleton instance

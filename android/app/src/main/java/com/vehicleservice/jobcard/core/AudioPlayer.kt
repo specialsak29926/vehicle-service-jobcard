@@ -257,60 +257,6 @@ class AudioPlayer(private val context: Context) {
     }
 
     /**
-     * Pause playback.
-     */
-    fun pause() {
-        try {
-            mediaPlayer?.let {
-                if (it.isPlaying) {
-                    it.pause()
-                    _isPlaying.value = false
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error pausing playback", e)
-        }
-    }
-
-    /**
-     * Resume playback.
-     */
-    fun resume() {
-        try {
-            mediaPlayer?.let {
-                if (!it.isPlaying) {
-                    it.start()
-                    _isPlaying.value = true
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error resuming playback", e)
-        }
-    }
-
-    /**
-     * Get current playback position in milliseconds.
-     */
-    fun getCurrentPosition(): Int {
-        return try {
-            mediaPlayer?.currentPosition ?: 0
-        } catch (e: Exception) {
-            0
-        }
-    }
-
-    /**
-     * Get total duration in milliseconds.
-     */
-    fun getDuration(): Int {
-        return try {
-            mediaPlayer?.duration ?: 0
-        } catch (e: Exception) {
-            0
-        }
-    }
-
-    /**
      * Release resources.
      */
     fun release() {
@@ -327,17 +273,6 @@ class AudioPlayer(private val context: Context) {
             Log.d(TAG, "AudioPlayer released")
         } catch (e: Exception) {
             Log.e(TAG, "Error releasing AudioPlayer", e)
-        }
-    }
-
-    /**
-     * Check if currently playing.
-     */
-    fun isCurrentlyPlaying(): Boolean {
-        return try {
-            mediaPlayer?.isPlaying ?: false
-        } catch (e: Exception) {
-            false
         }
     }
 

@@ -78,4 +78,25 @@ interface JobCardRepository {
 
     /** Get LLM-generated technician work order */
     suspend fun getWorkOrder(jobCardId: String): Resource<com.vehicleservice.jobcard.domain.model.TechnicianWorkOrder>
+
+    /** Get guided repair steps with AI-generated illustrations */
+    suspend fun getGuidedSteps(jobCardId: String): Resource<com.vehicleservice.jobcard.domain.model.GuidedRepairSession>
+
+    // =====================================================
+    // Vehicle Check-In Methods
+    // =====================================================
+
+    /** Analyze vehicle photos with AI for body diagram damage detection */
+    suspend fun analyzeVehiclePhotos(
+        jobCardId: String,
+        photoFiles: List<File>
+    ): Resource<com.vehicleservice.jobcard.data.remote.dto.AnalyzePhotosResponse>
+
+    /** Submit vehicle check-in with fuel level, pre-service condition, expected delivery */
+    suspend fun submitVehicleCheckin(
+        jobCardId: String,
+        fuelLevel: String,
+        preServiceCondition: Map<String, Any?>?,
+        expectedDeliveryAt: String?
+    ): Resource<Map<String, Any?>>
 }

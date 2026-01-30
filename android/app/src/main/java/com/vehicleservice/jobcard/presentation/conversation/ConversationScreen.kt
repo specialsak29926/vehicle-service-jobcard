@@ -6,7 +6,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -17,13 +21,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.vehicleservice.jobcard.presentation.common.AttachmentBar
 import com.vehicleservice.jobcard.presentation.common.AttachmentBottomSheet
 
@@ -35,6 +45,19 @@ fun ConversationScreen(
     onCancel: () -> Unit
 ) {
     val state by viewModel.state.collectAsState()
+
+    // Audio recording permission
+    var hasAudioPermission by remember { mutableStateOf(false) }
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasAudioPermission = granted
+        if (granted) {
+            viewModel.startRecording()
+        } else {
+            viewModel.onPermissionDenied("Microphone permission is required for voice input. Please use the text input option instead.")
+        }
+    }
 
     // Camera capture launcher
     val cameraLauncher = rememberLauncherForActivityResult(
@@ -125,49 +148,80 @@ fun ConversationScreen(
 
             Spacer(modifier = Modifier.weight(1f))
 
-            // Attachment bar - show only during listening phase
-            if (state.phase == ConversationPhase.LISTENING && !state.isRecording) {
-                AttachmentBar(
+            // Photo capture section - show during ASK_PHOTOS state
+            if (state.currentState == "ask_photos" && state.phase == ConversationPhase.LISTENING) {
+                PhotoCaptureSection(
                     attachments = state.attachments,
-                    onAddClick = { viewModel.showAttachmentSheet() },
-                    onRemove = { attachmentId -> viewModel.removeAttachment(attachmentId) },
-                    maxAttachments = state.maxAttachments,
-                    modifier = Modifier.padding(bottom = 16.dp)
+                    onTakePhoto = {
+                        viewModel.prepareCameraCapture()?.let { uri ->
+                            cameraLauncher.launch(uri)
+                        }
+                    },
+                    onSelectFromGallery = {
+                        viewModel.showAttachmentSheet()
+                    },
+                    onSubmitPhotos = { viewModel.submitPhotos() },
+                    onSkip = { viewModel.skipCurrentStep() },
+                    onRemovePhoto = { id -> viewModel.removeAttachment(id) },
+                    canSkip = state.canSkip
                 )
-            }
+            } else {
+                // Attachment bar - only show during problem description steps
+                val showAttachments = state.phase == ConversationPhase.LISTENING
+                        && !state.isRecording
+                        && state.currentState == "ask_problem"
+                if (showAttachments) {
+                    AttachmentBar(
+                        attachments = state.attachments,
+                        onAddClick = { viewModel.showAttachmentSheet() },
+                        onRemove = { attachmentId -> viewModel.removeAttachment(attachmentId) },
+                        maxAttachments = state.maxAttachments,
+                        modifier = Modifier.padding(bottom = 16.dp)
+                    )
+                }
 
-            // Recording / listening section
-            when (state.phase) {
-                ConversationPhase.IDLE,
-                ConversationPhase.PROCESSING -> {
-                    ProcessingIndicator()
-                }
-                ConversationPhase.PLAYING_PROMPT -> {
-                    PlayingIndicator()
-                }
-                ConversationPhase.LISTENING -> {
-                    RecordingSection(
-                        isRecording = state.isRecording,
-                        amplitude = state.amplitude,
-                        recordingDuration = state.recordingDuration,
-                        onStartRecording = { viewModel.startRecording() },
-                        onStopRecording = { viewModel.stopRecordingAndSubmit() },
-                        onSubmitText = { text -> viewModel.submitTextResponse(text) },
-                        canSkip = state.canSkip,
-                        onSkip = { viewModel.skipCurrentStep() }
-                    )
-                }
-                ConversationPhase.COMPLETE -> {
-                    CompletionSection(
-                        result = state.completedResult,
-                        error = state.error
-                    )
-                }
-                ConversationPhase.ERROR -> {
-                    ErrorSection(
-                        error = state.error,
-                        onRetry = { viewModel.startConversation() }
-                    )
+                // Recording / listening section
+                when (state.phase) {
+                    ConversationPhase.IDLE,
+                    ConversationPhase.PROCESSING -> {
+                        ProcessingIndicator()
+                    }
+                    ConversationPhase.PLAYING_PROMPT -> {
+                        PlayingIndicator()
+                    }
+                    ConversationPhase.LISTENING -> {
+                        RecordingSection(
+                            isRecording = state.isRecording,
+                            amplitude = state.amplitude,
+                            recordingDuration = state.recordingDuration,
+                            onStartRecording = {
+                                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            },
+                            onStopRecording = { viewModel.stopRecordingAndSubmit() },
+                            onSubmitText = { text -> viewModel.submitTextResponse(text) },
+                            canSkip = state.canSkip,
+                            onSkip = { viewModel.skipCurrentStep() },
+                            currentState = state.currentState
+                        )
+                    }
+                    ConversationPhase.COMPLETE -> {
+                        if (state.isProcessingJobCard) {
+                            ProcessingJobCardSection(
+                                message = state.processingMessage
+                            )
+                        } else {
+                            CompletionSection(
+                                result = state.completedResult,
+                                error = state.error
+                            )
+                        }
+                    }
+                    ConversationPhase.ERROR -> {
+                        ErrorSection(
+                            error = state.error,
+                            onRetry = { viewModel.startConversation() }
+                        )
+                    }
                 }
             }
 
@@ -308,10 +362,13 @@ private fun RecordingSection(
     onStopRecording: () -> Unit,
     onSubmitText: (String) -> Unit,
     canSkip: Boolean,
-    onSkip: () -> Unit
+    onSkip: () -> Unit,
+    currentState: String = ""
 ) {
     var textInput by remember { mutableStateOf("") }
     var showTextInput by remember { mutableStateOf(false) }
+
+    val isPhoneInput = currentState == "ask_phone"
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -321,13 +378,34 @@ private fun RecordingSection(
         if (showTextInput && !isRecording) {
             OutlinedTextField(
                 value = textInput,
-                onValueChange = { textInput = it },
+                onValueChange = { newValue ->
+                    if (isPhoneInput) {
+                        // Only allow digits, max 10 characters
+                        val digitsOnly = newValue.filter { it.isDigit() }
+                        if (digitsOnly.length <= 10) {
+                            textInput = digitsOnly
+                        }
+                    } else {
+                        textInput = newValue
+                    }
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp),
-                placeholder = { Text("Type your response...") },
+                placeholder = {
+                    Text(if (isPhoneInput) "Enter 10-digit mobile number" else "Type your response...")
+                },
+                supportingText = if (isPhoneInput) {
+                    { Text("${textInput.length}/10 digits") }
+                } else null,
+                keyboardOptions = if (isPhoneInput) {
+                    KeyboardOptions(keyboardType = KeyboardType.Number)
+                } else {
+                    KeyboardOptions.Default
+                },
                 trailingIcon = {
-                    if (textInput.isNotBlank()) {
+                    val canSubmit = if (isPhoneInput) textInput.length == 10 else textInput.isNotBlank()
+                    if (canSubmit) {
                         IconButton(onClick = {
                             onSubmitText(textInput)
                             textInput = ""
@@ -341,8 +419,8 @@ private fun RecordingSection(
                         }
                     }
                 },
-                singleLine = false,
-                maxLines = 3
+                singleLine = isPhoneInput,
+                maxLines = if (isPhoneInput) 1 else 3
             )
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -533,6 +611,197 @@ private fun CompletionSection(
                 textAlign = TextAlign.Center
             )
         }
+    }
+}
+
+@Composable
+private fun PhotoCaptureSection(
+    attachments: List<com.vehicleservice.jobcard.core.MediaAttachment>,
+    onTakePhoto: () -> Unit,
+    onSelectFromGallery: () -> Unit,
+    onSubmitPhotos: () -> Unit,
+    onSkip: () -> Unit,
+    onRemovePhoto: (String) -> Unit,
+    canSkip: Boolean
+) {
+    val context = LocalContext.current
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Photo guidance
+        Text(
+            text = "Recommended: Front, Back, Left, Right + Fuel Meter + Odometer",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        // Photo count
+        Text(
+            text = "${attachments.size} of 6 recommended photos",
+            style = MaterialTheme.typography.labelMedium,
+            color = if (attachments.isNotEmpty()) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Photo grid
+        if (attachments.isNotEmpty()) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 200.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(attachments, key = { it.id }) { attachment ->
+                    Box(
+                        modifier = Modifier
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+                    ) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(attachment.thumbnailUri ?: attachment.file)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = "Photo",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                        // Remove button
+                        IconButton(
+                            onClick = { onRemovePhoto(attachment.id) },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(24.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Remove",
+                                tint = Color.White,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .background(Color.Black.copy(alpha = 0.5f), CircleShape)
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+
+        // Action buttons
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Camera button
+            OutlinedButton(
+                onClick = onTakePhoto,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Camera")
+            }
+
+            // Gallery button
+            OutlinedButton(
+                onClick = onSelectFromGallery,
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Default.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Gallery")
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Submit photos button
+        Button(
+            onClick = onSubmitPhotos,
+            enabled = attachments.isNotEmpty(),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Icon(Icons.Default.Send, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Submit & Start AI Analysis")
+        }
+
+        // Skip button
+        if (canSkip) {
+            Spacer(modifier = Modifier.height(4.dp))
+            TextButton(onClick = onSkip) {
+                Icon(Icons.Default.SkipNext, contentDescription = null)
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Skip Photos & Submit")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProcessingJobCardSection(
+    message: String
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "processing")
+    val dotCount by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 3f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1200),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "dots"
+    )
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        // Animated progress indicator
+        CircularProgressIndicator(
+            modifier = Modifier.size(64.dp),
+            strokeWidth = 5.dp,
+            color = MaterialTheme.colorScheme.primary
+        )
+
+        Spacer(modifier = Modifier.height(24.dp))
+
+        Text(
+            text = "Analyzing Your Vehicle",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Animated progress message with dots
+        val dots = ".".repeat(dotCount.toInt() + 1)
+        Text(
+            text = message + dots,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 32.dp)
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Text(
+            text = "This may take a minute. Please wait.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

@@ -5,7 +5,6 @@ from contextlib import asynccontextmanager
 import structlog
 
 from app.config import get_settings
-from app.core.database import engine, Base
 from app.core.exceptions import AppException
 from app.api.v1.router import api_router
 

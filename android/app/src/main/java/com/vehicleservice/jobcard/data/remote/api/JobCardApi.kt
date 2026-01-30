@@ -123,4 +123,26 @@ interface JobCardApi {
     suspend fun getWorkOrder(
         @Path("id") jobCardId: String
     ): Response<WorkOrderResponse>
+
+    @POST("job-cards/levels/technician/{id}/guided-steps")
+    suspend fun getGuidedSteps(
+        @Path("id") jobCardId: String
+    ): Response<GuidedStepsResponse>
+
+    // =====================================================
+    // Vehicle Check-In APIs
+    // =====================================================
+
+    @Multipart
+    @POST("job-cards/levels/{id}/analyze-vehicle-photos")
+    suspend fun analyzeVehiclePhotos(
+        @Path("id") jobCardId: String,
+        @Part photos: List<MultipartBody.Part>
+    ): Response<AnalyzePhotosResponse>
+
+    @POST("job-cards/levels/{id}/vehicle-checkin")
+    suspend fun vehicleCheckin(
+        @Path("id") jobCardId: String,
+        @Body request: Map<String, @JvmSuppressWildcards Any?>
+    ): Response<Map<String, Any?>>
 }

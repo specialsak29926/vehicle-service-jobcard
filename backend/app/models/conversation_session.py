@@ -50,6 +50,9 @@ class ConversationState(str, enum.Enum):
     ASK_PROBLEM = "ask_problem"
     ASK_FOLLOWUP = "ask_followup"
 
+    # Vehicle photos (customer uploads car + fuel meter photos)
+    ASK_PHOTOS = "ask_photos"
+
     # Confirmation
     CONFIRM_SUMMARY = "confirm_summary"
     ASK_CORRECTION = "ask_correction"

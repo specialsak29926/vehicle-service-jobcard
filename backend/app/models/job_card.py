@@ -53,7 +53,10 @@ class JobCardStatus(str, enum.Enum):
     AWAITING_APPROVAL = "awaiting_approval"        # Quote sent to customer
     PARTIALLY_APPROVED = "partially_approved"      # Customer approved some items
     WORK_IN_PROGRESS = "work_in_progress"          # Approved work being done
-    COMPLETED = "completed"                        # Service complete
+    WORK_COMPLETED = "work_completed"              # Technician finished work, pending QC/delivery
+    READY_FOR_DELIVERY = "ready_for_delivery"      # QC/test drive done, ready for customer pickup
+    DELIVERED = "delivered"                         # Vehicle handed over to customer
+    COMPLETED = "completed"                        # Service complete (legacy alias)
     CANCELLED = "cancelled"                        # Cancelled by any party
 
 
@@ -90,6 +93,25 @@ class SeverityLevel(str, enum.Enum):
     HIGH = "high"
     MEDIUM = "medium"
     LOW = "low"
+
+
+class FuelLevel(str, enum.Enum):
+    """Fuel level at vehicle check-in."""
+
+    EMPTY = "empty"
+    QUARTER = "quarter"          # 1/4 tank
+    HALF = "half"                # 1/2 tank
+    THREE_QUARTER = "three_quarter"  # 3/4 tank
+    FULL = "full"
+
+
+class WarrantyType(str, enum.Enum):
+    """Warranty classification for the job card."""
+
+    WARRANTY = "warranty"                    # Under manufacturer warranty
+    NON_WARRANTY = "non_warranty"            # Out of warranty / paid service
+    EXTENDED_WARRANTY = "extended_warranty"  # Extended warranty plan
+    GOODWILL = "goodwill"                    # Goodwill repair by dealer/OEM
 
 
 class JobCard(Base, TimestampMixin):
@@ -473,6 +495,13 @@ class JobCard(Base, TimestampMixin):
         comment="LLM-generated work order with problem summary, root cause, actions, instructions",
     )
 
+    # Guided Repair Steps (expanded from work order, with AI-generated image URLs)
+    guided_repair_steps: Mapped[dict | None] = mapped_column(
+        JSONB,
+        nullable=True,
+        comment="Cached guided repair steps with image URLs for technician walkthrough",
+    )
+
     # Cost Estimation (AI-generated, progressively detailed across levels)
     # Structure: {"min_inr": 3000, "max_inr": 5000}
     estimated_cost_range: Mapped[dict | None] = mapped_column(
@@ -506,7 +535,91 @@ class JobCard(Base, TimestampMixin):
     customer_signature: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,
-    )  # Base64 encoded signature image
+    )  # Base64 encoded signature image for quote approval
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # VEHICLE CHECK-IN & INTAKE
+    # ─────────────────────────────────────────────────────────────────────────
+    fuel_level_at_arrival: Mapped[FuelLevel | None] = mapped_column(
+        Enum(FuelLevel, name="fuel_level"),
+        nullable=True,
+    )  # Fuel gauge reading at check-in
+    pre_service_condition: Mapped[dict | None] = mapped_column(
+        JSONB,
+        nullable=True,
+        comment="Pre-service vehicle condition: body marks, exterior/interior notes, photos",
+    )  # {"exterior_notes": "", "interior_notes": "", "body_marks": [{"location": "...", "type": "...", "notes": "..."}], "photos": ["path/..."], "comments": ""}
+    expected_delivery_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )  # Promised delivery date/time
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # TECHNICIAN VEHICLE HANDOVER ACKNOWLEDGEMENT
+    # ─────────────────────────────────────────────────────────────────────────
+    technician_acknowledgement_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )  # When technician acknowledged receiving the vehicle
+    technician_acknowledgement_signature: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )  # Base64 encoded technician signature at handover
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # SERVICE CLOSURE DATA
+    # ─────────────────────────────────────────────────────────────────────────
+    completed_work: Mapped[list | None] = mapped_column(
+        JSONB,
+        nullable=True,
+        comment="Actual work completed by technician",
+    )  # [{"finding_id": "...", "action_done": "Replaced brake pads", "notes": "OEM parts used", "completed_at": "..."}]
+    parts_actually_used: Mapped[list | None] = mapped_column(
+        JSONB,
+        nullable=True,
+        comment="Actual parts used (vs estimated)",
+    )  # [{"part_name": "...", "part_number": "...", "quantity": 1, "unit_price": 2500, "warranty_covered": false}]
+    old_parts_return_status: Mapped[list | None] = mapped_column(
+        JSONB,
+        nullable=True,
+        comment="Old/replaced parts return tracking",
+    )  # [{"part_name": "Brake Pad", "returned_to_customer": true, "notes": ""}]
+    test_drive_completed: Mapped[bool | None] = mapped_column(
+        Boolean,
+        nullable=True,
+    )  # Was a test drive done after service?
+    test_drive_notes: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )  # Test drive observations
+    test_drive_completed_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id"),
+        nullable=True,
+    )  # Who performed the test drive
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # WARRANTY CLASSIFICATION
+    # ─────────────────────────────────────────────────────────────────────────
+    warranty_type: Mapped[WarrantyType | None] = mapped_column(
+        Enum(WarrantyType, name="warranty_type"),
+        nullable=True,
+    )  # Overall warranty classification for this job card
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # DELIVERY / CUSTOMER HANDOVER
+    # ─────────────────────────────────────────────────────────────────────────
+    actual_delivery_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )  # When vehicle was actually delivered to customer
+    delivery_customer_signature: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )  # Base64 encoded customer signature at vehicle pickup (separate from quote approval)
+    delivery_acknowledged_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )  # When customer acknowledged receiving the vehicle
 
     # Relationships
     tenant: Mapped["Tenant"] = relationship(
@@ -549,6 +662,10 @@ class JobCard(Base, TimestampMixin):
     dealer_confirmed_by: Mapped[Optional["User"]] = relationship(
         "User",
         foreign_keys=[dealer_confirmed_by_id],
+    )
+    test_drive_completed_by: Mapped[Optional["User"]] = relationship(
+        "User",
+        foreign_keys=[test_drive_completed_by_id],
     )
 
     def __repr__(self) -> str:

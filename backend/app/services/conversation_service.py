@@ -9,10 +9,12 @@ Implements a state machine that guides customers through:
 5. Confirmation and job card creation
 """
 
+import asyncio
 import re
 import uuid
 import structlog
 from datetime import datetime, timedelta
+from difflib import get_close_matches
 from typing import Optional, Tuple, Dict, Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_
@@ -48,54 +50,171 @@ STATE_TRANSITIONS = {
 
     # New customer flow
     ConversationState.ASK_NAME: ConversationState.ASK_VEHICLE_REG,
-    ConversationState.ASK_VEHICLE_REG: ConversationState.ASK_VEHICLE_MAKE,
-    ConversationState.ASK_VEHICLE_MAKE: ConversationState.ASK_VEHICLE_MODEL,
+    ConversationState.ASK_VEHICLE_REG: ConversationState.ASK_VEHICLE_MODEL,  # Skip make — Maruti-only
     ConversationState.ASK_VEHICLE_MODEL: ConversationState.ASK_VEHICLE_YEAR,
-    ConversationState.ASK_VEHICLE_YEAR: ConversationState.ASK_VEHICLE_MILEAGE,
-    ConversationState.ASK_VEHICLE_MILEAGE: ConversationState.ASK_PROBLEM,
+    ConversationState.ASK_VEHICLE_YEAR: ConversationState.ASK_PROBLEM,  # Skip mileage — detected from odometer photo
 
     # Returning customer flow
     ConversationState.CONFIRM_RETURNING: ConversationState.ASK_FEEDBACK,  # or ASK_PROBLEM if single vehicle
     ConversationState.ASK_WHICH_VEHICLE: ConversationState.ASK_FEEDBACK,
     ConversationState.ASK_FEEDBACK: ConversationState.ASK_PROBLEM,
 
-    # Problem collection
-    ConversationState.ASK_PROBLEM: ConversationState.ASK_FOLLOWUP,
-    ConversationState.ASK_FOLLOWUP: ConversationState.CONFIRM_SUMMARY,
+    # Problem collection → photos (skip followup)
+    ConversationState.ASK_PROBLEM: ConversationState.ASK_PHOTOS,
 
-    # Confirmation
-    ConversationState.CONFIRM_SUMMARY: ConversationState.COMPLETE,
-    ConversationState.ASK_CORRECTION: ConversationState.CONFIRM_SUMMARY,
+    # Vehicle photos → complete (no confirmation step)
+    ConversationState.ASK_PHOTOS: ConversationState.COMPLETE,
 }
 
 # States that can be skipped
 SKIPPABLE_STATES = {
     ConversationState.ASK_FEEDBACK,
-    ConversationState.ASK_FOLLOWUP,
     ConversationState.ASK_VEHICLE_YEAR,
-    ConversationState.ASK_VEHICLE_MILEAGE,
+    ConversationState.ASK_PHOTOS,
 }
 
 # Progress steps (for UI progress indicator)
+# Flow: Phone(1) → Name/Reg/Model(2) → Year(3) → Problem(4) → Photos(5)
 PROGRESS_STEPS = {
     ConversationState.WELCOME: 1,
     ConversationState.ASK_PHONE: 1,
     ConversationState.LOOKUP_CUSTOMER: 1,
     ConversationState.ASK_NAME: 2,
     ConversationState.ASK_VEHICLE_REG: 2,
-    ConversationState.ASK_VEHICLE_MAKE: 2,
     ConversationState.ASK_VEHICLE_MODEL: 2,
     ConversationState.ASK_VEHICLE_YEAR: 3,
-    ConversationState.ASK_VEHICLE_MILEAGE: 3,
     ConversationState.CONFIRM_RETURNING: 2,
     ConversationState.ASK_WHICH_VEHICLE: 2,
     ConversationState.ASK_FEEDBACK: 3,
     ConversationState.ASK_PROBLEM: 4,
-    ConversationState.ASK_FOLLOWUP: 5,
-    ConversationState.CONFIRM_SUMMARY: 6,
-    ConversationState.ASK_CORRECTION: 6,
-    ConversationState.COMPLETE: 6,
+    ConversationState.ASK_PHOTOS: 5,
+    ConversationState.COMPLETE: 5,
 }
+
+TOTAL_STEPS = 5
+
+# Indian market vehicle makes -> models mapping
+VEHICLE_MAKES_MODELS = {
+    "Maruti Suzuki": [
+        "Alto", "Alto K10", "Swift", "Baleno", "Dzire", "WagonR", "Brezza",
+        "Ertiga", "XL6", "Ciaz", "Ignis", "Celerio", "S-Presso", "Eeco",
+        "Grand Vitara", "Fronx", "Jimny", "Invicto", "Swift Dzire",
+    ],
+    "Hyundai": [
+        "i10", "i20", "Grand i10", "Grand i10 Nios", "Venue", "Creta",
+        "Verna", "Tucson", "Alcazar", "Aura", "Santro", "Xcent", "Exter",
+        "Ioniq 5",
+    ],
+    "Tata": [
+        "Nexon", "Punch", "Harrier", "Safari", "Altroz", "Tiago", "Tigor",
+        "Nano", "Indica", "Indigo", "Hexa", "Bolt", "Zest", "Nexon EV",
+        "Tiago EV", "Curvv",
+    ],
+    "Honda": [
+        "City", "Amaze", "WR-V", "Jazz", "Civic", "Elevate", "CR-V",
+        "BR-V", "Brio",
+    ],
+    "Toyota": [
+        "Innova", "Innova Crysta", "Innova Hycross", "Fortuner", "Glanza",
+        "Urban Cruiser", "Urban Cruiser Hyryder", "Camry", "Vellfire",
+        "Hilux", "Etios", "Corolla",
+    ],
+    "Kia": [
+        "Seltos", "Sonet", "Carens", "EV6", "Carnival",
+    ],
+    "Mahindra": [
+        "Thar", "XUV700", "XUV400", "XUV300", "Scorpio", "Scorpio N",
+        "Bolero", "Bolero Neo", "Marazzo", "KUV100", "XUV500",
+    ],
+    "MG": [
+        "Hector", "Hector Plus", "Astor", "Gloster", "ZS EV", "Comet EV",
+    ],
+    "Volkswagen": [
+        "Polo", "Vento", "Taigun", "Virtus", "Tiguan",
+    ],
+    "Skoda": [
+        "Kushaq", "Slavia", "Octavia", "Superb", "Kodiaq", "Rapid",
+    ],
+    "Renault": [
+        "Kwid", "Triber", "Kiger", "Duster",
+    ],
+    "Nissan": [
+        "Magnite", "Kicks",
+    ],
+    "Ford": [
+        "EcoSport", "Figo", "Aspire", "Endeavour", "Freestyle",
+    ],
+    "BMW": [
+        "3 Series", "5 Series", "7 Series", "X1", "X3", "X5", "X7",
+        "2 Series", "M340i", "iX",
+    ],
+    "Mercedes-Benz": [
+        "C-Class", "E-Class", "S-Class", "GLA", "GLC", "GLE", "GLS",
+        "A-Class", "AMG",
+    ],
+    "Audi": [
+        "A4", "A6", "A8", "Q3", "Q5", "Q7", "Q8", "e-tron",
+    ],
+    "Jeep": [
+        "Compass", "Meridian", "Wrangler", "Grand Cherokee",
+    ],
+    "Citroen": [
+        "C3", "C3 Aircross", "C5 Aircross", "eC3",
+    ],
+}
+
+# Flat list of canonical make names
+KNOWN_MAKES = list(VEHICLE_MAKES_MODELS.keys())
+
+# STT variation aliases -> canonical make name
+MAKE_ALIASES = {
+    # Maruti Suzuki
+    "maruti": "Maruti Suzuki", "maruthi": "Maruti Suzuki", "maruti suzuki": "Maruti Suzuki",
+    "suzuki": "Maruti Suzuki", "marutti": "Maruti Suzuki", "maroothi": "Maruti Suzuki",
+    # Hyundai
+    "hyundai": "Hyundai", "hundai": "Hyundai", "hundayi": "Hyundai",
+    "hyundi": "Hyundai", "hundaai": "Hyundai", "hyunday": "Hyundai",
+    "hyndai": "Hyundai", "hundai": "Hyundai",
+    # Tata
+    "tata": "Tata", "taata": "Tata", "tatta": "Tata",
+    # Honda
+    "honda": "Honda", "hondaa": "Honda",
+    # Toyota
+    "toyota": "Toyota", "toyata": "Toyota", "toyoto": "Toyota",
+    # Kia
+    "kia": "Kia", "kiya": "Kia",
+    # Mahindra
+    "mahindra": "Mahindra", "mahindara": "Mahindra", "mahindraa": "Mahindra",
+    # MG
+    "mg": "MG", "m.g.": "MG", "m g": "MG", "morris garages": "MG",
+    # Volkswagen
+    "volkswagen": "Volkswagen", "vw": "Volkswagen", "volks": "Volkswagen",
+    "volkswagon": "Volkswagen", "folkswagen": "Volkswagen",
+    # Skoda
+    "skoda": "Skoda", "skodaa": "Skoda",
+    # Renault
+    "renault": "Renault", "reno": "Renault", "renalt": "Renault",
+    # Nissan
+    "nissan": "Nissan", "nisan": "Nissan",
+    # Ford
+    "ford": "Ford", "forde": "Ford",
+    # BMW
+    "bmw": "BMW", "b.m.w.": "BMW", "b m w": "BMW",
+    # Mercedes-Benz
+    "mercedes": "Mercedes-Benz", "mercedes benz": "Mercedes-Benz",
+    "merc": "Mercedes-Benz", "benz": "Mercedes-Benz",
+    # Audi
+    "audi": "Audi", "aadi": "Audi", "audee": "Audi",
+    # Jeep
+    "jeep": "Jeep", "jip": "Jeep",
+    # Citroen
+    "citroen": "Citroen", "citron": "Citroen", "citreon": "Citroen",
+}
+
+# Flat list of all model names for fallback matching
+ALL_MODELS = []
+for _models in VEHICLE_MAKES_MODELS.values():
+    ALL_MODELS.extend(_models)
 
 
 class ConversationService:
@@ -235,6 +354,19 @@ class ConversationService:
                 session_id=str(session.id),
                 job_card_id=str(job_card.id),
             )
+
+            # Kick off auto-processing in background if photos were uploaded
+            if job_card.status == JobCardStatus.AI_PROCESSING:
+                asyncio.create_task(
+                    auto_process_job_card(
+                        job_card_id=job_card.id,
+                        tenant_id=self.tenant_id,
+                    )
+                )
+                logger.info(
+                    "Auto-process background task started",
+                    job_card_id=str(job_card.id),
+                )
 
             return session, prompt_text, prompt_audio, True
 
@@ -402,27 +534,19 @@ class ConversationService:
             return ConversationState.ASK_VEHICLE_REG, {"name": name}
 
         elif state == ConversationState.ASK_VEHICLE_REG:
-            # Normalize registration number
-            reg = re.sub(r'\s+', '', transcript.upper())
-            return ConversationState.ASK_VEHICLE_MAKE, {"registration": reg}
-
-        elif state == ConversationState.ASK_VEHICLE_MAKE:
-            return ConversationState.ASK_VEHICLE_MODEL, {"vehicle_make": transcript.title()}
+            reg = self._extract_registration(transcript)
+            # Skip ASK_VEHICLE_MAKE — Maruti-only system, auto-fill make
+            return ConversationState.ASK_VEHICLE_MODEL, {"registration": reg, "vehicle_make": "Maruti Suzuki"}
 
         elif state == ConversationState.ASK_VEHICLE_MODEL:
-            return ConversationState.ASK_VEHICLE_YEAR, {"vehicle_model": transcript.title()}
+            current_make = session.get_collected_field("vehicle_make") or ""
+            model = self._extract_vehicle_model(transcript, current_make)
+            return ConversationState.ASK_VEHICLE_YEAR, {"vehicle_model": model}
 
         elif state == ConversationState.ASK_VEHICLE_YEAR:
-            # Extract year from response
-            year_match = re.search(r'\b(19|20)\d{2}\b', transcript)
-            year = int(year_match.group()) if year_match else None
-            return ConversationState.ASK_VEHICLE_MILEAGE, {"vehicle_year": year}
-
-        elif state == ConversationState.ASK_VEHICLE_MILEAGE:
-            # Extract mileage number
-            mileage_match = re.search(r'\b(\d+)\b', transcript.replace(',', ''))
-            mileage = int(mileage_match.group()) if mileage_match else None
-            return ConversationState.ASK_PROBLEM, {"mileage": mileage}
+            year = self._extract_year(transcript)
+            # Skip mileage — will be detected from odometer photo via VLM
+            return ConversationState.ASK_PROBLEM, {"vehicle_year": year}
 
         elif state == ConversationState.CONFIRM_RETURNING:
             # Check for yes/no
@@ -436,25 +560,17 @@ class ConversationService:
             return ConversationState.ASK_FEEDBACK, {"selected_vehicle": transcript}
 
         elif state == ConversationState.ASK_FEEDBACK:
-            return ConversationState.ASK_PROBLEM, {"feedback": transcript}
+            feedback = self._clean_complaint_text(transcript)
+            return ConversationState.ASK_PROBLEM, {"feedback": feedback}
 
         elif state == ConversationState.ASK_PROBLEM:
-            return ConversationState.ASK_FOLLOWUP, {"problem_description": transcript}
+            problem = self._clean_complaint_text(transcript)
+            return ConversationState.ASK_PHOTOS, {"problem_description": problem}
 
-        elif state == ConversationState.ASK_FOLLOWUP:
-            # Check if user wants to skip
-            if self._is_done(transcript_lower):
-                return ConversationState.CONFIRM_SUMMARY, None
-            return ConversationState.CONFIRM_SUMMARY, {"followup_details": transcript}
-
-        elif state == ConversationState.CONFIRM_SUMMARY:
-            if self._is_affirmative(transcript_lower):
-                return ConversationState.COMPLETE, None
-            else:
-                return ConversationState.ASK_CORRECTION, None
-
-        elif state == ConversationState.ASK_CORRECTION:
-            return ConversationState.CONFIRM_SUMMARY, {"correction": transcript}
+        elif state == ConversationState.ASK_PHOTOS:
+            # Photos are submitted via separate endpoint; any voice/text response
+            # here means the customer is done or skipping — go straight to complete
+            return ConversationState.COMPLETE, None
 
         # Default: stay in same state
         return state, None
@@ -660,9 +776,6 @@ class ConversationService:
         elif state == ConversationState.ASK_VEHICLE_YEAR:
             return "ask_vehicle_year", get_prompt("ask_vehicle_year")
 
-        elif state == ConversationState.ASK_VEHICLE_MILEAGE:
-            return "ask_vehicle_mileage", get_prompt("ask_vehicle_mileage")
-
         elif state == ConversationState.CONFIRM_RETURNING:
             name = session.get_collected_field("name") or "Customer"
             make = session.get_collected_field("vehicle_make") or ""
@@ -687,15 +800,8 @@ class ConversationService:
         elif state == ConversationState.ASK_PROBLEM:
             return "ask_problem", get_prompt("ask_problem")
 
-        elif state == ConversationState.ASK_FOLLOWUP:
-            return "ask_followup", get_prompt("ask_followup")
-
-        elif state == ConversationState.CONFIRM_SUMMARY:
-            summary = self._build_summary(session)
-            return "confirm_summary", get_prompt("confirm_summary", summary=summary)
-
-        elif state == ConversationState.ASK_CORRECTION:
-            return "confirm_correction", get_prompt("confirm_correction")
+        elif state == ConversationState.ASK_PHOTOS:
+            return "ask_photos", get_prompt("ask_photos")
 
         # Default
         return "did_not_understand", get_prompt("did_not_understand")
@@ -801,6 +907,250 @@ class ConversationService:
 
         return text.title()
 
+    def _strip_speech_fillers(self, text: str) -> str:
+        """
+        Strip common speech filler phrases from transcripts.
+
+        Removes patterns like "it is", "yeh hai", "my vehicle is", "ji", "sir"
+        that customers naturally use when speaking but shouldn't be saved.
+        """
+        cleaned = text.strip()
+
+        # Ordered from longest to shortest to avoid partial matches
+        filler_patterns = [
+            # English fillers (vehicle context)
+            r"^(?:my\s+vehicle\s+(?:is|name\s+is))\s+",
+            r"^(?:the\s+vehicle\s+is)\s+",
+            r"^(?:vehicle\s+(?:is|name\s+is))\s+",
+            r"^(?:my\s+car\s+(?:is|name\s+is))\s+",
+            r"^(?:the\s+car\s+is)\s+",
+            r"^(?:car\s+(?:is|name\s+is))\s+",
+            r"^(?:it\s+is\s+a)\s+",
+            r"^(?:it\s+is)\s+",
+            r"^(?:it's\s+a)\s+",
+            r"^(?:it's)\s+",
+            r"^(?:this\s+is)\s+",
+            r"^(?:that\s+is)\s+",
+            r"^(?:i\s+have\s+a)\s+",
+            r"^(?:i\s+have)\s+",
+            # Hindi/Hinglish fillers
+            r"^(?:yeh\s+hai)\s+",
+            r"^(?:ye\s+hai)\s+",
+            r"^(?:woh\s+hai)\s+",
+            r"^(?:wo\s+hai)\s+",
+            r"^(?:meri\s+gaadi\s+(?:hai|ka\s+naam\s+hai|ka\s+naam))\s+",
+            r"^(?:mera\s+gaadi)\s+",
+            r"^(?:gaadi\s+(?:hai|ka\s+naam))\s+",
+            r"^(?:ji\s+(?:haan\s+)?)\s*",
+            # Generic starters
+            r"^(?:so\s+)",
+            r"^(?:actually\s+)",
+            r"^(?:basically\s+)",
+            r"^(?:well\s+)",
+            r"^(?:um+\s+)",
+            r"^(?:uh+\s+)",
+        ]
+
+        for pattern in filler_patterns:
+            cleaned = re.sub(pattern, "", cleaned, flags=re.IGNORECASE).strip()
+            if not cleaned:
+                # If stripping removed everything, return original
+                return text.strip()
+
+        # Strip trailing honorifics
+        cleaned = re.sub(r'\s*(?:sir|madam|ji|sahab|sahib|bhai)$', '', cleaned, flags=re.IGNORECASE).strip()
+
+        return cleaned if cleaned else text.strip()
+
+    def _extract_registration(self, transcript: str) -> str:
+        """
+        Extract Indian vehicle registration number from speech.
+
+        Handles: "it is MH 12 AB 1234", "MH12AB1234", "MH 12 AB 1234"
+        Returns normalized format: "MH12AB1234"
+        """
+        cleaned = self._strip_speech_fillers(transcript)
+
+        # Try to match Indian registration pattern (flexible spacing)
+        # Format: SS-DD-SS-DDDD (state-district-series-number)
+        reg_match = re.search(
+            r'([A-Za-z]{2})\s*[-.]?\s*(\d{1,2})\s*[-.]?\s*([A-Za-z]{1,3})\s*[-.]?\s*(\d{1,4})',
+            cleaned
+        )
+        if reg_match:
+            return f"{reg_match.group(1).upper()}{reg_match.group(2)}{reg_match.group(3).upper()}{reg_match.group(4)}"
+
+        # Fallback: just strip spaces and uppercase
+        return re.sub(r'\s+', '', cleaned.upper())
+
+    def _extract_vehicle_make(self, transcript: str) -> str:
+        """
+        Extract vehicle make from speech with fuzzy matching.
+
+        Handles: "it is Maruti", "yeh hai hundai", "Hyundai ji"
+        Returns canonical name like "Maruti Suzuki", "Hyundai"
+        """
+        cleaned = self._strip_speech_fillers(transcript).lower().strip()
+
+        if not cleaned:
+            return transcript.title()
+
+        # 1. Exact alias lookup
+        if cleaned in MAKE_ALIASES:
+            return MAKE_ALIASES[cleaned]
+
+        # 2. Check if any alias is a substring of the cleaned text
+        for alias, canonical in sorted(MAKE_ALIASES.items(), key=lambda x: -len(x[0])):
+            if alias in cleaned:
+                return canonical
+
+        # 3. Check if any known make name matches (case-insensitive)
+        for make in KNOWN_MAKES:
+            if make.lower() in cleaned or cleaned in make.lower():
+                return make
+
+        # 4. Fuzzy match against all aliases
+        all_alias_keys = list(MAKE_ALIASES.keys())
+        matches = get_close_matches(cleaned, all_alias_keys, n=1, cutoff=0.6)
+        if matches:
+            return MAKE_ALIASES[matches[0]]
+
+        # 5. Fallback: title case
+        return self._strip_speech_fillers(transcript).title()
+
+    def _extract_vehicle_model(self, transcript: str, make: str = "") -> str:
+        """
+        Extract vehicle model from speech with fuzzy matching.
+
+        Handles: "it is creata" -> "Creta", "yeh swift hai" -> "Swift"
+        Uses the current make to narrow down model search.
+        """
+        cleaned = self._strip_speech_fillers(transcript).strip()
+
+        if not cleaned:
+            return transcript.title()
+
+        cleaned_lower = cleaned.lower()
+
+        # 1. Try models for current make first
+        make_models = VEHICLE_MAKES_MODELS.get(make, [])
+        for model in make_models:
+            if model.lower() == cleaned_lower:
+                return model
+
+        # Substring match within make's models
+        for model in make_models:
+            if model.lower() in cleaned_lower or cleaned_lower in model.lower():
+                return model
+
+        # Fuzzy match within make's models
+        if make_models:
+            model_lower_map = {m.lower(): m for m in make_models}
+            matches = get_close_matches(cleaned_lower, list(model_lower_map.keys()), n=1, cutoff=0.6)
+            if matches:
+                return model_lower_map[matches[0]]
+
+        # 2. Fallback: search across ALL models
+        for model in ALL_MODELS:
+            if model.lower() == cleaned_lower:
+                return model
+
+        all_model_lower_map = {m.lower(): m for m in ALL_MODELS}
+        matches = get_close_matches(cleaned_lower, list(all_model_lower_map.keys()), n=1, cutoff=0.6)
+        if matches:
+            return all_model_lower_map[matches[0]]
+
+        # 3. Final fallback: title case
+        return cleaned.title()
+
+    def _extract_year(self, transcript: str) -> Optional[int]:
+        """
+        Extract vehicle year from speech.
+
+        Handles: "2015 model", "it is 2015", "saal 2020"
+        """
+        cleaned = self._strip_speech_fillers(transcript)
+
+        # Remove year-related words
+        cleaned = re.sub(r'\b(?:model|year|saal|ka|ki|ke|hai)\b', '', cleaned, flags=re.IGNORECASE).strip()
+
+        # Match 4-digit year
+        year_match = re.search(r'\b(19|20)\d{2}\b', cleaned)
+        return int(year_match.group()) if year_match else None
+
+    def _extract_mileage(self, transcript: str) -> Optional[int]:
+        """
+        Extract vehicle mileage from speech.
+
+        Handles: "25k", "25 thousand", "25 hazar", "1.5 lakh",
+        "around 25000", "lagbhag 50,000"
+        """
+        cleaned = self._strip_speech_fillers(transcript).lower()
+
+        # Remove approximation words
+        cleaned = re.sub(
+            r'\b(?:around|about|approximately|lagbhag|karib|kareeb|roughly)\b',
+            '', cleaned, flags=re.IGNORECASE
+        ).strip()
+
+        # Remove unit words (km, kilometers, etc.)
+        cleaned = re.sub(r'\b(?:km|kms|kilometers?|kilometres?|kilo)\b', '', cleaned, flags=re.IGNORECASE).strip()
+
+        # Handle "X.Y lakh" or "X lakh"
+        lakh_match = re.search(r'(\d+(?:\.\d+)?)\s*(?:lakh|lac|lacs|lakhs)', cleaned)
+        if lakh_match:
+            return int(float(lakh_match.group(1)) * 100000)
+
+        # Handle "Xk" or "X thousand" or "X hazar/hazaar"
+        k_match = re.search(r'(\d+(?:\.\d+)?)\s*(?:k|thousand|hazar|hazaar|hajar)', cleaned)
+        if k_match:
+            return int(float(k_match.group(1)) * 1000)
+
+        # Handle plain number (with optional commas)
+        cleaned_no_commas = cleaned.replace(',', '')
+        num_match = re.search(r'\b(\d+)\b', cleaned_no_commas)
+        return int(num_match.group()) if num_match else None
+
+    def _clean_complaint_text(self, transcript: str) -> str:
+        """
+        Conservative cleanup for complaint/feedback/followup text.
+
+        Only strips leading conversational starters and trailing honorifics.
+        Preserves the actual complaint content.
+        """
+        cleaned = transcript.strip()
+
+        # Strip leading conversational starters
+        leading_patterns = [
+            r"^(?:so\s+basically\s+)",
+            r"^(?:the\s+(?:problem|issue|thing)\s+is\s+(?:that\s+)?)",
+            r"^(?:actually\s+(?:the\s+)?(?:problem|issue)\s+is\s+(?:that\s+)?)",
+            r"^(?:basically\s+)",
+            r"^(?:well\s+)",
+            r"^(?:so\s+)",
+            r"^(?:um+\s+)",
+            r"^(?:uh+\s+)",
+            # Hindi
+            r"^(?:ji\s+)",
+            r"^(?:dekho\s+)",
+            r"^(?:dekhiye\s+)",
+            r"^(?:suniye\s+)",
+            r"^(?:baat\s+yeh\s+hai\s+(?:ki\s+)?)",
+            r"^(?:problem\s+yeh\s+hai\s+(?:ki\s+)?)",
+        ]
+
+        for pattern in leading_patterns:
+            cleaned = re.sub(pattern, "", cleaned, flags=re.IGNORECASE).strip()
+
+        # Strip trailing honorifics
+        cleaned = re.sub(r'\s*(?:sir|madam|ji|sahab|sahib|bhai)$', '', cleaned, flags=re.IGNORECASE).strip()
+
+        # Capitalize first letter
+        if cleaned:
+            cleaned = cleaned[0].upper() + cleaned[1:]
+
+        return cleaned if cleaned else transcript.strip()
+
     async def _create_customer_level_job_card(
         self,
         session: ConversationSession,
@@ -816,16 +1166,35 @@ class ConversationService:
 
         # Build the raw customer complaint from voice transcription
         raw_complaint = data.get("problem_description", "")
-        if data.get("followup_details"):
-            raw_complaint += f"\n\nAdditional details: {data['followup_details']}"
-        if data.get("correction"):
-            raw_complaint += f"\n\nCorrection: {data['correction']}"
+
+        # Determine if customer uploaded photos
+        photo_urls = data.get("photo_urls", [])
+        has_photos = len(photo_urls) > 0
+
+        # Build media_file_paths from conversation photos
+        media_file_paths = None
+        if has_photos:
+            media_file_paths = [
+                {
+                    "path": url,
+                    "type": "image",
+                    "content_type": "image/jpeg",
+                    "source": "customer_conversation",
+                }
+                for url in photo_urls
+            ]
+
+        # Determine input type based on what was collected
+        input_type = InputType.MULTIMODAL if has_photos else InputType.AUDIO
+
+        # If photos exist, auto-process; otherwise standard customer submitted
+        initial_status = JobCardStatus.AI_PROCESSING if has_photos else JobCardStatus.CUSTOMER_SUBMITTED
 
         # Create the customer-level job card
         job_card = JobCard(
             tenant_id=self.tenant_id,
             level=JobCardLevel.CUSTOMER,
-            status=JobCardStatus.CUSTOMER_SUBMITTED,
+            status=initial_status,
 
             # Link to conversation session
             conversation_session_id=session.id,
@@ -855,12 +1224,18 @@ class ConversationService:
             # Service history context (for returning customers)
             service_history_context=session.service_history_context,
 
+            # Customer-uploaded photos
+            media_file_paths=media_file_paths,
+
+            # Processing timestamps (if auto-processing)
+            processing_started_at=datetime.utcnow() if has_photos else None,
+
             # Timestamps
             customer_arrived_at=session.started_at,
             conversation_completed_at=session.completed_at,
 
             # Input metadata
-            input_type=InputType.AUDIO,
+            input_type=input_type,
             created_by_type=CreatedByType.CUSTOMER,
         )
 
@@ -875,6 +1250,8 @@ class ConversationService:
             job_card_id=str(job_card.id),
             session_id=str(session.id),
             customer_phone=data.get("phone"),
+            has_photos=has_photos,
+            status=initial_status.value,
         )
 
         return job_card
@@ -883,3 +1260,333 @@ class ConversationService:
 def get_conversation_service(db: AsyncSession, tenant_id: uuid.UUID) -> ConversationService:
     """Factory function to get a conversation service instance."""
     return ConversationService(db, tenant_id)
+
+
+# =============================================================================
+# Background Auto-Process Pipeline
+# =============================================================================
+
+async def auto_process_job_card(
+    job_card_id: uuid.UUID,
+    tenant_id: uuid.UUID,
+) -> None:
+    """
+    Background task: auto-process a job card after customer conversation completes.
+
+    Pipeline:
+    1. Run VLM on vehicle photos → damage detection → body marks
+    2. Run VLM on fuel meter photo → fuel level
+    3. Generate conditioning notes + condition summary
+    4. Run AI selections + summary (process_customer_to_dealer)
+    5. Set status to DEALER_REVIEW
+
+    This runs in a background asyncio task with its own DB session.
+    """
+    from app.core.database import async_session_maker
+    from app.services.vlm_service import VLMService, VisualAnalysis
+    from app.services.body_diagram_service import (
+        resolve_marks_from_vlm,
+        generate_notes_from_vlm,
+        generate_condition_summary,
+    )
+    from app.services.dealer_jobcard_service import DealerJobCardService
+    from minio import Minio
+    from sqlalchemy import select as sa_select
+    from sqlalchemy.orm import selectinload
+
+    logger.info("Auto-process pipeline started", job_card_id=str(job_card_id))
+
+    async with async_session_maker() as db:
+        try:
+            # Load the job card
+            result = await db.execute(
+                sa_select(JobCard)
+                .options(selectinload(JobCard.vehicle))
+                .where(JobCard.id == job_card_id)
+            )
+            job_card = result.scalar_one_or_none()
+
+            if not job_card:
+                logger.error("Auto-process: job card not found", job_card_id=str(job_card_id))
+                return
+
+            if job_card.status != JobCardStatus.AI_PROCESSING:
+                logger.warning(
+                    "Auto-process: unexpected status",
+                    job_card_id=str(job_card_id),
+                    status=job_card.status.value,
+                )
+                return
+
+            # ─────────────────────────────────────────────────────────────────
+            # STEP 1: Download photos from MinIO
+            # ─────────────────────────────────────────────────────────────────
+            minio_client = Minio(
+                settings.MINIO_ENDPOINT,
+                access_key=settings.MINIO_ACCESS_KEY,
+                secret_key=settings.MINIO_SECRET_KEY,
+                secure=settings.MINIO_SECURE,
+            )
+            media_bucket = settings.MINIO_BUCKET  # conversation photos are in audio-files bucket
+
+            vehicle_images = []  # For VLM damage analysis
+            fuel_meter_image = None  # For fuel level detection
+            odometer_image = None  # For mileage detection
+
+            if job_card.media_file_paths:
+                for media in job_card.media_file_paths:
+                    file_path = media.get("path", "")
+                    content_type = media.get("content_type", "image/jpeg")
+
+                    if not file_path:
+                        continue
+
+                    try:
+                        response = minio_client.get_object(media_bucket, file_path)
+                        image_bytes = response.read()
+                        response.close()
+                        response.release_conn()
+
+                        image_data = {
+                            "content": image_bytes,
+                            "content_type": content_type,
+                        }
+
+                        # Detect special photos by filename convention
+                        file_lower = file_path.lower()
+                        if "fuel" in file_lower or "meter" in file_lower:
+                            fuel_meter_image = image_data
+                        elif "odometer" in file_lower or "odo" in file_lower or "mileage" in file_lower:
+                            odometer_image = image_data
+                        else:
+                            vehicle_images.append(image_data)
+
+                    except Exception as e:
+                        logger.warning(
+                            "Auto-process: failed to download photo",
+                            path=file_path,
+                            error=str(e),
+                        )
+
+            logger.info(
+                "Auto-process: photos loaded",
+                job_card_id=str(job_card_id),
+                vehicle_images=len(vehicle_images),
+                has_fuel_meter=fuel_meter_image is not None,
+                has_odometer=odometer_image is not None,
+            )
+
+            # ─────────────────────────────────────────────────────────────────
+            # STEP 2: Run VLM damage analysis on vehicle photos
+            # ─────────────────────────────────────────────────────────────────
+            vlm_analysis = None
+            body_marks = []
+            auto_notes = {"exterior_notes": "", "interior_notes": ""}
+            condition_summary = ""
+
+            if vehicle_images and settings.VLM_ENABLED:
+                try:
+                    vehicle_info = {
+                        "make": job_card.vehicle_make_collected or "Unknown",
+                        "model": job_card.vehicle_model_collected or "Unknown",
+                        "year": job_card.vehicle_year_collected or "Unknown",
+                        "mileage": job_card.vehicle_mileage_collected or "Unknown",
+                    }
+
+                    vlm_service = VLMService()
+                    loop = asyncio.get_event_loop()
+                    vlm_analysis = await loop.run_in_executor(
+                        None,
+                        lambda: vlm_service.analyze_images(
+                            images=vehicle_images,
+                            vehicle_info=vehicle_info,
+                            complaint_context=job_card.raw_customer_complaint or "",
+                            job_card_id=job_card.id,
+                        ),
+                    )
+
+                    if vlm_analysis:
+                        # Map VLM damage to body marks
+                        body_marks = resolve_marks_from_vlm(vlm_analysis)
+
+                        # Generate conditioning notes
+                        auto_notes = generate_notes_from_vlm(vlm_analysis)
+
+                        # Generate condition summary (LLM call)
+                        condition_summary = await generate_condition_summary(
+                            marks=body_marks,
+                            vehicle_info=vehicle_info,
+                        )
+
+                        # Store VLM analysis on job card
+                        job_card.visual_analysis = {
+                            "damage_descriptions": [
+                                {"description": d.description, "location": d.location, "severity": d.severity}
+                                for d in vlm_analysis.damage_descriptions
+                            ],
+                            "visible_parts": [
+                                {"part_name": p.part_name, "condition": p.condition, "notes": p.notes}
+                                for p in vlm_analysis.visible_parts
+                            ],
+                            "safety_concerns": vlm_analysis.safety_concerns,
+                            "recommended_checks": vlm_analysis.recommended_checks,
+                            "overall_condition": vlm_analysis.overall_condition,
+                            "confidence": vlm_analysis.confidence,
+                        }
+
+                        logger.info(
+                            "Auto-process: VLM analysis complete",
+                            job_card_id=str(job_card_id),
+                            damage_count=len(vlm_analysis.damage_descriptions),
+                            body_marks=len(body_marks),
+                        )
+
+                except Exception as e:
+                    logger.error(
+                        "Auto-process: VLM analysis failed",
+                        job_card_id=str(job_card_id),
+                        error=str(e),
+                    )
+
+            # ─────────────────────────────────────────────────────────────────
+            # STEP 3: Run VLM fuel level detection
+            # ─────────────────────────────────────────────────────────────────
+            fuel_level = None
+            if fuel_meter_image and settings.VLM_ENABLED:
+                try:
+                    vlm_service = VLMService()
+                    loop = asyncio.get_event_loop()
+                    fuel_level_str = await loop.run_in_executor(
+                        None,
+                        lambda: vlm_service.detect_fuel_level(fuel_meter_image),
+                    )
+
+                    from app.models.job_card import FuelLevel
+                    try:
+                        fuel_level = FuelLevel(fuel_level_str)
+                    except ValueError:
+                        fuel_level = FuelLevel.HALF  # default
+
+                    logger.info(
+                        "Auto-process: fuel level detected",
+                        job_card_id=str(job_card_id),
+                        fuel_level=fuel_level_str,
+                    )
+                except Exception as e:
+                    logger.error(
+                        "Auto-process: fuel level detection failed",
+                        job_card_id=str(job_card_id),
+                        error=str(e),
+                    )
+
+            # ─────────────────────────────────────────────────────────────────
+            # STEP 3b: Run VLM odometer mileage detection
+            # ─────────────────────────────────────────────────────────────────
+            detected_mileage = None
+            if odometer_image and settings.VLM_ENABLED:
+                try:
+                    vlm_service = VLMService()
+                    loop = asyncio.get_event_loop()
+                    detected_mileage = await loop.run_in_executor(
+                        None,
+                        lambda: vlm_service.detect_odometer_mileage(odometer_image),
+                    )
+
+                    if detected_mileage:
+                        job_card.vehicle_mileage_collected = detected_mileage
+                        logger.info(
+                            "Auto-process: odometer mileage detected",
+                            job_card_id=str(job_card_id),
+                            mileage=detected_mileage,
+                        )
+                except Exception as e:
+                    logger.error(
+                        "Auto-process: odometer detection failed",
+                        job_card_id=str(job_card_id),
+                        error=str(e),
+                    )
+
+            # ─────────────────────────────────────────────────────────────────
+            # STEP 4: Store pre-service condition on job card
+            # ─────────────────────────────────────────────────────────────────
+            if fuel_level:
+                job_card.fuel_level_at_arrival = fuel_level
+
+            pre_service_condition = {
+                "body_marks": body_marks,
+                "exterior_notes": auto_notes.get("exterior_notes", ""),
+                "interior_notes": auto_notes.get("interior_notes", ""),
+                "condition_summary": condition_summary,
+                "photos": [m.get("path", "") for m in (job_card.media_file_paths or [])],
+                "auto_processed": True,
+            }
+            job_card.pre_service_condition = pre_service_condition
+
+            await db.commit()
+
+            logger.info(
+                "Auto-process: pre-service condition stored",
+                job_card_id=str(job_card_id),
+                body_marks=len(body_marks),
+                fuel_level=fuel_level.value if fuel_level else None,
+            )
+
+            # ─────────────────────────────────────────────────────────────────
+            # STEP 5: Run dealer-level AI processing (selections + summary)
+            # ─────────────────────────────────────────────────────────────────
+            try:
+                dealer_service = DealerJobCardService(db)
+                await dealer_service.process_customer_to_dealer(job_card_id=job_card.id)
+
+                logger.info(
+                    "Auto-process: dealer processing complete",
+                    job_card_id=str(job_card_id),
+                )
+            except Exception as e:
+                logger.error(
+                    "Auto-process: dealer processing failed, setting DEALER_REVIEW anyway",
+                    job_card_id=str(job_card_id),
+                    error=str(e),
+                )
+                # Even if AI processing fails, move to DEALER_REVIEW
+                # so dealer can manually fill in the data
+                job_card.level = JobCardLevel.DEALER
+                job_card.status = JobCardStatus.DEALER_REVIEW
+                job_card.processing_completed_at = datetime.utcnow()
+                job_card.processing_error = str(e)
+                await db.commit()
+
+            # Mark processing complete
+            result = await db.execute(
+                sa_select(JobCard).where(JobCard.id == job_card_id)
+            )
+            job_card = result.scalar_one_or_none()
+            if job_card:
+                job_card.processing_completed_at = datetime.utcnow()
+                await db.commit()
+
+            logger.info(
+                "Auto-process pipeline completed successfully",
+                job_card_id=str(job_card_id),
+            )
+
+        except Exception as e:
+            logger.error(
+                "Auto-process pipeline failed",
+                job_card_id=str(job_card_id),
+                error=str(e),
+            )
+            # Try to set error state
+            try:
+                result = await db.execute(
+                    sa_select(JobCard).where(JobCard.id == job_card_id)
+                )
+                job_card = result.scalar_one_or_none()
+                if job_card:
+                    job_card.level = JobCardLevel.DEALER
+                    job_card.status = JobCardStatus.DEALER_REVIEW
+                    job_card.processing_completed_at = datetime.utcnow()
+                    job_card.processing_error = f"Auto-process failed: {str(e)}"
+                    await db.commit()
+            except Exception:
+                logger.error("Auto-process: failed to set error state")

@@ -272,12 +272,18 @@ class VLMService:
         user_message: str,
         images: List[Dict[str, Any]],
     ) -> str:
-        """Call RunPod Serverless endpoint with images."""
+        """Call vLLM endpoint with images using OpenAI-compatible API format."""
+
+        # Build URL for vLLM OpenAI-compatible endpoint
+        base_url = self.endpoint_url.rstrip("/")
+        url = f"{base_url}/v1/chat/completions"
 
         headers = {
-            "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
         }
+        # Add auth header if API key is configured
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
 
         # Build content array for Qwen-VL format
         # Qwen-VL expects images in the user message content
@@ -301,52 +307,32 @@ class VLMService:
             "text": user_message
         })
 
-        # Build request for vLLM VLM serverless
+        # Build request for vLLM OpenAI-compatible API
         body = {
-            "input": {
-                "messages": [
-                    {"role": "system", "content": system_message},
-                    {"role": "user", "content": user_content},
-                ],
-                "max_tokens": self.max_tokens,
-                "temperature": self.temperature,
-            }
+            "model": self.model_name,
+            "messages": [
+                {"role": "system", "content": system_message},
+                {"role": "user", "content": user_content},
+            ],
+            "max_tokens": self.max_tokens,
+            "temperature": self.temperature,
         }
 
         try:
             with httpx.Client(timeout=self.timeout) as client:
                 response = client.post(
-                    self.endpoint_url,
+                    url,
                     headers=headers,
                     json=body,
                 )
                 response.raise_for_status()
                 result = response.json()
 
-                # Handle RunPod response format
-                if "output" in result:
-                    output = result["output"]
-                    if isinstance(output, str):
-                        return output.strip()
-                    elif isinstance(output, dict):
-                        if "text" in output:
-                            return output["text"].strip()
-                        if "choices" in output:
-                            choices = output["choices"]
-                            if choices and len(choices) > 0:
-                                message = choices[0].get("message", {})
-                                return message.get("content", "").strip()
-                    elif isinstance(output, list) and len(output) > 0:
-                        first = output[0]
-                        if isinstance(first, str):
-                            return first.strip()
-                        elif isinstance(first, dict):
-                            if "text" in first:
-                                return first["text"].strip()
-
-                # Check for async status
-                if result.get("status") == "IN_QUEUE":
-                    return self._poll_runpod_result(result.get("id"))
+                # Parse standard OpenAI chat completion response
+                choices = result.get("choices", [])
+                if choices and len(choices) > 0:
+                    message = choices[0].get("message", {})
+                    return message.get("content", "").strip()
 
                 logger.warning("Unexpected VLM response format", response=result)
                 return ""
@@ -354,48 +340,6 @@ class VLMService:
         except httpx.HTTPError as e:
             logger.error("VLM API call failed", error=str(e))
             raise VLMError(f"VLM API call failed: {e}")
-
-    def _poll_runpod_result(self, job_id: str, max_wait: int = 180) -> str:
-        """Poll RunPod async job for result."""
-
-        status_url = self.endpoint_url.replace("/run", "/status").rstrip("/") + f"/{job_id}"
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-        }
-
-        start = time.time()
-        while time.time() - start < max_wait:
-            try:
-                with httpx.Client(timeout=30) as client:
-                    response = client.get(status_url, headers=headers)
-                    response.raise_for_status()
-                    result = response.json()
-
-                    status = result.get("status")
-                    if status == "COMPLETED":
-                        output = result.get("output", "")
-                        if isinstance(output, str):
-                            return output.strip()
-                        elif isinstance(output, dict):
-                            if "text" in output:
-                                return output["text"].strip()
-                            if "choices" in output:
-                                choices = output["choices"]
-                                if choices:
-                                    return choices[0].get("message", {}).get("content", "").strip()
-                        return str(output)
-
-                    elif status in ("FAILED", "CANCELLED"):
-                        raise VLMError(f"VLM job {job_id} {status.lower()}")
-
-                    # Still in queue, wait
-                    time.sleep(2)
-
-            except httpx.HTTPError as e:
-                logger.error("Failed to poll VLM job status", error=str(e), job_id=job_id)
-                time.sleep(2)
-
-        raise VLMError(f"VLM job {job_id} timed out after {max_wait} seconds")
 
     def _extract_json(self, text: str) -> Optional[dict]:
         """Extract JSON from LLM response text."""
@@ -459,6 +403,124 @@ class VLMService:
             logger.error("Failed to parse VLM response", error=str(e))
 
         return result
+
+    def detect_fuel_level(
+        self,
+        image: Dict[str, Any],
+    ) -> str:
+        """
+        Detect fuel level from a fuel meter/gauge photo.
+
+        Args:
+            image: Dict with 'content' (bytes) and 'content_type' (str)
+
+        Returns:
+            Fuel level string: "empty", "quarter", "half", "three_quarter", "full"
+        """
+        if not self.endpoint_url:
+            logger.warning("VLM endpoint not configured, cannot detect fuel level")
+            return "half"  # Default fallback
+
+        system_msg = (
+            "You are analyzing a vehicle fuel gauge/meter photo. "
+            "Determine the fuel level shown in the image. "
+            "You MUST respond with ONLY one of these exact words: "
+            "empty, quarter, half, three_quarter, full"
+        )
+        user_msg = (
+            "What is the fuel level shown on this fuel gauge? "
+            "Reply with ONLY one word: empty, quarter, half, three_quarter, or full."
+        )
+
+        try:
+            response_text = self._call_vlm(
+                system_message=system_msg,
+                user_message=user_msg,
+                images=[image],
+                template_name="fuel_level_detection",
+            )
+
+            # Parse response — extract the fuel level keyword
+            response_lower = response_text.lower().strip()
+            valid_levels = {"empty", "quarter", "half", "three_quarter", "full"}
+
+            for level in valid_levels:
+                if level in response_lower:
+                    logger.info("Fuel level detected", level=level, raw=response_text)
+                    return level
+
+            # Fuzzy matching
+            if any(w in response_lower for w in ["empty", "0", "zero", "e "]):
+                return "empty"
+            if any(w in response_lower for w in ["quarter", "1/4", "25%", "low"]):
+                return "quarter"
+            if any(w in response_lower for w in ["half", "1/2", "50%", "mid"]):
+                return "half"
+            if any(w in response_lower for w in ["three", "3/4", "75%"]):
+                return "three_quarter"
+            if any(w in response_lower for w in ["full", "100%", "f "]):
+                return "full"
+
+            logger.warning("Could not parse fuel level from VLM", response=response_text)
+            return "half"  # Default fallback
+
+        except Exception as e:
+            logger.error("Fuel level detection failed", error=str(e))
+            return "half"  # Default fallback
+
+    def detect_odometer_mileage(
+        self,
+        image: Dict[str, Any],
+    ) -> Optional[int]:
+        """
+        Detect odometer mileage reading from a dashboard/odometer photo.
+
+        Args:
+            image: Dict with 'content' (bytes) and 'content_type' (str)
+
+        Returns:
+            Mileage in km as integer, or None if detection fails.
+        """
+        if not self.endpoint_url:
+            logger.warning("VLM endpoint not configured, cannot detect odometer")
+            return None
+
+        system_msg = (
+            "You are analyzing a vehicle odometer/dashboard photo. "
+            "Read the odometer value shown in the image. "
+            "The odometer shows the total distance traveled in kilometers. "
+            "You MUST respond with ONLY the numeric value in kilometers. "
+            "Do not include units or any other text. "
+            "Example: 45230"
+        )
+        user_msg = (
+            "What is the odometer reading shown in this photo? "
+            "Reply with ONLY the number in kilometers. No units, no text."
+        )
+
+        try:
+            response_text = self._call_vlm(
+                system_message=system_msg,
+                user_message=user_msg,
+                images=[image],
+                template_name="odometer_detection",
+            )
+
+            # Extract numeric value from response
+            cleaned = re.sub(r'[^\d]', '', response_text.strip())
+            if cleaned:
+                mileage = int(cleaned)
+                # Sanity check: odometer should be between 0 and 999999 km
+                if 0 < mileage <= 999999:
+                    logger.info("Odometer mileage detected", mileage=mileage, raw=response_text)
+                    return mileage
+
+            logger.warning("Could not parse odometer from VLM", response=response_text)
+            return None
+
+        except Exception as e:
+            logger.error("Odometer detection failed", error=str(e))
+            return None
 
 
 def format_visual_analysis_for_llm(analysis: VisualAnalysis) -> str:

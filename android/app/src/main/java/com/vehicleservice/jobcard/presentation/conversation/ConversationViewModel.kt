@@ -47,7 +47,7 @@ data class ConversationState(
     val recordingDuration: Int = 0,
     val amplitude: Float = 0f,
     val progress: Int = 1,
-    val totalSteps: Int = 6,
+    val totalSteps: Int = 5,
     val canSkip: Boolean = false,
     val collectedData: Map<String, Any>? = null,
     val customerType: String? = null,
@@ -56,7 +56,11 @@ data class ConversationState(
     // Media attachments
     val attachments: List<MediaAttachment> = emptyList(),
     val showAttachmentSheet: Boolean = false,
-    val maxAttachments: Int = 5
+    val maxAttachments: Int = 5,
+    // Processing state (after conversation completes, while VLM+LLM runs)
+    val isProcessingJobCard: Boolean = false,
+    val processingMessage: String = "Processing your service request...",
+    val processingJobCardId: String? = null
 )
 
 @HiltViewModel
@@ -396,7 +400,51 @@ class ConversationViewModel @Inject constructor(
     }
 
     /**
-     * Complete the conversation and create job card.
+     * Submit photos during ASK_PHOTOS state.
+     */
+    fun submitPhotos() {
+        val sessionId = _state.value.sessionId ?: return
+        val attachments = _state.value.attachments
+        if (attachments.isEmpty()) return
+
+        viewModelScope.launch {
+            _state.value = _state.value.copy(
+                phase = ConversationPhase.PROCESSING,
+                isProcessing = true
+            )
+
+            val photoFiles = attachments
+                .filter { it.type == MediaType.IMAGE }
+                .map { it.file }
+
+            if (photoFiles.isEmpty()) {
+                // No image files, skip photos
+                skipCurrentStep()
+                return@launch
+            }
+
+            when (val result = conversationRepository.submitPhotos(sessionId, photoFiles)) {
+                is Resource.Success -> {
+                    handleSessionUpdate(result.data)
+                }
+                is Resource.Error -> {
+                    _state.value = _state.value.copy(
+                        phase = ConversationPhase.LISTENING,
+                        error = result.message,
+                        isProcessing = false
+                    )
+                }
+                is Resource.Loading -> {}
+            }
+        }
+    }
+
+    /**
+     * Complete the conversation and get job card info.
+     *
+     * The job card is already created by the backend when the conversation
+     * state transitions to COMPLETE. This call just retrieves the job card details.
+     * If it fails, we still show success since the job card exists.
      */
     private fun completeConversation() {
         val sessionId = _state.value.sessionId ?: return
@@ -404,20 +452,119 @@ class ConversationViewModel @Inject constructor(
         viewModelScope.launch {
             when (val result = conversationRepository.complete(sessionId)) {
                 is Resource.Success -> {
+                    val completedResult = result.data
                     _state.value = _state.value.copy(
                         phase = ConversationPhase.COMPLETE,
-                        completedResult = result.data,
+                        completedResult = completedResult,
                         isProcessing = false
                     )
+
+                    // Start polling for processing status if photos were uploaded
+                    val hasPhotos = _state.value.collectedData
+                        ?.get("photo_urls")
+                        ?.let { (it as? List<*>)?.isNotEmpty() } ?: false
+                    if (hasPhotos) {
+                        startProcessingPolling(completedResult.jobCardId)
+                    }
                 }
                 is Resource.Error -> {
+                    android.util.Log.w("ConversationVM", "Complete call failed: ${result.message}, but job card was already created")
                     _state.value = _state.value.copy(
                         phase = ConversationPhase.COMPLETE,
-                        error = result.message,
+                        completedResult = ConversationComplete(
+                            sessionId = sessionId,
+                            jobCardId = sessionId,
+                            jobCardNumber = null,
+                            message = "Your service request has been submitted successfully."
+                        ),
                         isProcessing = false
                     )
+
+                    // Still try to poll if photos were uploaded
+                    val hasPhotos = _state.value.collectedData
+                        ?.get("photo_urls")
+                        ?.let { (it as? List<*>)?.isNotEmpty() } ?: false
+                    if (hasPhotos) {
+                        startProcessingPolling(sessionId)
+                    }
                 }
                 is Resource.Loading -> {}
+            }
+        }
+    }
+
+    /**
+     * Start polling for job card processing status.
+     * Used after conversation completes when photos trigger auto-processing.
+     */
+    private var pollingJob: Job? = null
+
+    private fun startProcessingPolling(jobCardId: String) {
+        val sessionId = _state.value.sessionId ?: return
+
+        _state.value = _state.value.copy(
+            isProcessingJobCard = true,
+            processingMessage = "Processing your vehicle photos...",
+            processingJobCardId = jobCardId
+        )
+
+        pollingJob?.cancel()
+        pollingJob = viewModelScope.launch {
+            var attempts = 0
+            val maxAttempts = 60 // 60 * 3s = 3 minutes max
+
+            while (isActive && attempts < maxAttempts) {
+                delay(3000) // Poll every 3 seconds
+                attempts++
+
+                when (val result = conversationRepository.getProcessingStatus(sessionId)) {
+                    is Resource.Success -> {
+                        val status = result.data
+                        _state.value = _state.value.copy(
+                            processingMessage = status.progressMessage,
+                            processingJobCardId = status.jobCardId ?: jobCardId
+                        )
+
+                        if (status.isComplete) {
+                            // Processing done!
+                            _state.value = _state.value.copy(
+                                isProcessingJobCard = false,
+                                completedResult = _state.value.completedResult?.copy(
+                                    jobCardId = status.jobCardId ?: jobCardId,
+                                    message = "Your service request is ready for review."
+                                )
+                            )
+                            return@launch
+                        }
+
+                        if (status.hasError) {
+                            // Processing had error but job card still exists
+                            _state.value = _state.value.copy(
+                                isProcessingJobCard = false,
+                                completedResult = _state.value.completedResult?.copy(
+                                    jobCardId = status.jobCardId ?: jobCardId,
+                                    message = "Your service request has been submitted. Processing will continue shortly."
+                                )
+                            )
+                            return@launch
+                        }
+                    }
+                    is Resource.Error -> {
+                        // Network error, keep polling
+                        android.util.Log.w("ConversationVM", "Polling error: ${result.message}")
+                    }
+                    is Resource.Loading -> {}
+                }
+            }
+
+            // Timeout: stop polling
+            if (isActive) {
+                _state.value = _state.value.copy(
+                    isProcessingJobCard = false,
+                    completedResult = _state.value.completedResult?.copy(
+                        message = "Your service request has been submitted. Processing may still be in progress."
+                    )
+                )
             }
         }
     }
@@ -434,6 +581,13 @@ class ConversationViewModel @Inject constructor(
 
         cleanup()
         _state.value = ConversationState()
+    }
+
+    /**
+     * Handle permission denied.
+     */
+    fun onPermissionDenied(message: String) {
+        _state.value = _state.value.copy(error = message)
     }
 
     /**
@@ -592,6 +746,7 @@ class ConversationViewModel @Inject constructor(
      */
     private fun cleanup() {
         recordingJob?.cancel()
+        pollingJob?.cancel()
         audioRecorder?.cancelRecording()
         audioRecorder = null
         audioPlayer?.release()

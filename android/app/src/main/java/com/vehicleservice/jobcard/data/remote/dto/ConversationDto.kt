@@ -83,3 +83,17 @@ data class ConversationTextRequest(
     @SerializedName("text_input")
     val textInput: String
 )
+
+data class ProcessingStatusResponse(
+    val status: String,
+    @SerializedName("progress_message")
+    val progressMessage: String,
+    @SerializedName("job_card_id")
+    val jobCardId: String?,
+    @SerializedName("is_complete")
+    val isComplete: Boolean,
+    @SerializedName("has_error")
+    val hasError: Boolean? = false,
+    @SerializedName("error_message")
+    val errorMessage: String? = null
+)

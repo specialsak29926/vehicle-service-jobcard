@@ -46,13 +46,6 @@ class ValidationError(AppException):
         super().__init__(422, detail, "VALIDATION_ERROR")
 
 
-class ConflictError(AppException):
-    """Resource conflict error."""
-
-    def __init__(self, detail: str):
-        super().__init__(409, detail, "CONFLICT")
-
-
 class RateLimitError(AppException):
     """Rate limit exceeded error."""
 
@@ -60,8 +53,3 @@ class RateLimitError(AppException):
         super().__init__(429, detail, "RATE_LIMIT_EXCEEDED")
 
 
-class ExternalServiceError(AppException):
-    """External service error."""
-
-    def __init__(self, service: str, detail: str):
-        super().__init__(502, f"{service}: {detail}", "EXTERNAL_SERVICE_ERROR")
