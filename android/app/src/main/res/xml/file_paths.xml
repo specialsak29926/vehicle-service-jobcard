@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Cache directory for temporary files (images, audio) -->
+    <cache-path
+        name="cache"
+        path="." />
+
+    <!-- External cache for larger files -->
+    <external-cache-path
+        name="external_cache"
+        path="." />
+</paths>

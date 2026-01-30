@@ -1,0 +1,67 @@
+# FastAPI and Server
+fastapi==0.109.0
+uvicorn[standard]==0.27.0
+python-multipart==0.0.6
+
+# Database
+sqlalchemy[asyncio]==2.0.25
+asyncpg==0.29.0
+psycopg2-binary==2.9.9
+alembic==1.13.1
+
+# Redis
+redis==5.0.1
+
+# Celery
+celery==5.3.6
+
+# Authentication
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+
+# Validation
+pydantic==2.5.3
+pydantic-settings==2.1.0
+email-validator==2.1.0
+
+# HTTP Client (for AI pipeline calls)
+httpx==0.26.0
+
+# MinIO
+minio==7.2.3
+
+# Testing
+pytest==7.4.4
+pytest-asyncio==0.23.3
+httpx==0.26.0
+
+# Utilities
+python-dotenv==1.0.0
+structlog==24.1.0
+
+# Audio Processing
+pydub==0.25.1
+librosa==0.10.1
+noisereduce==3.0.0
+soundfile==0.12.1
+webrtcvad==2.0.10
+scipy==1.12.0
+numpy>=1.24.0
+
+# LLM (Claude API - optional, for LLM_PROVIDER=claude)
+anthropic>=0.18.0
+
+# Text-to-Speech (Edge TTS - FREE, no API key needed!)
+edge-tts>=6.1.0
+
+# Speech-to-Text
+# Local Whisper (default, for STT_PROVIDER=local)
+faster-whisper>=1.0.0
+torch>=2.0.0
+
+# OpenAI (optional, for STT_PROVIDER=openai)
+openai>=1.12.0
+
+# Template & PDF Generation
+jinja2>=3.1.2
+weasyprint>=60.0

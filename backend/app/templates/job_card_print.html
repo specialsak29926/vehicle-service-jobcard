@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Job Card - {{ job_card.job_card_number }}</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Arial, sans-serif;
+            font-size: 12px;
+            line-height: 1.4;
+            color: #333;
+            background: #fff;
+        }
+
+        .page {
+            width: 210mm;
+            min-height: 297mm;
+            padding: 10mm;
+            margin: 0 auto;
+            background: white;
+        }
+
+        @media print {
+            .page {
+                margin: 0;
+                padding: 8mm;
+                page-break-after: always;
+            }
+            .no-print { display: none !important; }
+        }
+
+        /* Header Section */
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            border-bottom: 2px solid #2c3e50;
+            padding-bottom: 10px;
+            margin-bottom: 15px;
+        }
+
+        .company-info {
+            flex: 1;
+        }
+
+        .company-name {
+            font-size: 20px;
+            font-weight: bold;
+            color: #2c3e50;
+            margin-bottom: 5px;
+        }
+
+        .company-details {
+            font-size: 10px;
+            color: #666;
+        }
+
+        .job-card-info {
+            text-align: right;
+        }
+
+        .job-card-number {
+            font-size: 16px;
+            font-weight: bold;
+            color: #e74c3c;
+            border: 2px solid #e74c3c;
+            padding: 5px 10px;
+            margin-bottom: 5px;
+        }
+
+        .job-card-date {
+            font-size: 11px;
+            color: #666;
+        }
+
+        .priority-badge {
+            display: inline-block;
+            padding: 3px 8px;
+            border-radius: 3px;
+            font-size: 10px;
+            font-weight: bold;
+            text-transform: uppercase;
+            margin-top: 5px;
+        }
+
+        .priority-critical { background: #e74c3c; color: white; }
+        .priority-high { background: #f39c12; color: white; }
+        .priority-medium { background: #3498db; color: white; }
+        .priority-low { background: #27ae60; color: white; }
+
+        /* Section Styling */
+        .section {
+            margin-bottom: 15px;
+        }
+
+        .section-title {
+            background: #2c3e50;
+            color: white;
+            padding: 5px 10px;
+            font-size: 12px;
+            font-weight: bold;
+            margin-bottom: 8px;
+        }
+
+        /* Info Grid */
+        .info-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px;
+        }
+
+        .info-box {
+            border: 1px solid #ddd;
+            padding: 10px;
+        }
+
+        .info-box-title {
+            font-weight: bold;
+            color: #2c3e50;
+            border-bottom: 1px solid #ddd;
+            padding-bottom: 5px;
+            margin-bottom: 8px;
+            font-size: 11px;
+        }
+
+        .info-row {
+            display: flex;
+            margin-bottom: 4px;
+        }
+
+        .info-label {
+            width: 100px;
+            font-weight: 600;
+            color: #666;
+            font-size: 10px;
+        }
+
+        .info-value {
+            flex: 1;
+            font-size: 11px;
+        }
+
+        /* Customer Complaint */
+        .complaint-box {
+            background: #f8f9fa;
+            border: 1px solid #ddd;
+            padding: 10px;
+            font-style: italic;
+            margin-bottom: 10px;
+        }
+
+        .complaint-label {
+            font-weight: bold;
+            font-style: normal;
+            color: #2c3e50;
+            margin-bottom: 5px;
+        }
+
+        /* Issues Table */
+        .issues-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 10px;
+        }
+
+        .issues-table th,
+        .issues-table td {
+            border: 1px solid #ddd;
+            padding: 6px 8px;
+            text-align: left;
+            font-size: 10px;
+        }
+
+        .issues-table th {
+            background: #ecf0f1;
+            font-weight: bold;
+            color: #2c3e50;
+        }
+
+        .issues-table tr:nth-child(even) {
+            background: #f8f9fa;
+        }
+
+        .severity-badge {
+            display: inline-block;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-size: 9px;
+            font-weight: bold;
+        }
+
+        .severity-critical { background: #e74c3c; color: white; }
+        .severity-high { background: #f39c12; color: white; }
+        .severity-medium { background: #3498db; color: white; }
+        .severity-low { background: #27ae60; color: white; }
+
+        /* AI Summary Box */
+        .ai-summary {
+            background: #e8f4fd;
+            border: 1px solid #3498db;
+            border-left: 4px solid #3498db;
+            padding: 10px;
+            margin-bottom: 15px;
+        }
+
+        .ai-summary-title {
+            font-weight: bold;
+            color: #2980b9;
+            margin-bottom: 5px;
+            font-size: 11px;
+        }
+
+        /* Parts Estimate Table */
+        .parts-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 10px;
+        }
+
+        .parts-table th,
+        .parts-table td {
+            border: 1px solid #ddd;
+            padding: 5px 8px;
+        }
+
+        .parts-table th {
+            background: #ecf0f1;
+            text-align: left;
+        }
+
+        .parts-table .amount {
+            text-align: right;
+        }
+
+        /* Estimate Summary */
+        .estimate-summary {
+            width: 250px;
+            margin-left: auto;
+            border: 1px solid #ddd;
+        }
+
+        .estimate-row {
+            display: flex;
+            justify-content: space-between;
+            padding: 5px 10px;
+            border-bottom: 1px solid #eee;
+            font-size: 11px;
+        }
+
+        .estimate-row:last-child {
+            border-bottom: none;
+        }
+
+        .estimate-row.total {
+            background: #2c3e50;
+            color: white;
+            font-weight: bold;
+            font-size: 12px;
+        }
+
+        /* Checklist */
+        .checklist-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+        }
+
+        .checklist-category {
+            border: 1px solid #ddd;
+            padding: 8px;
+        }
+
+        .checklist-category-title {
+            font-weight: bold;
+            color: #2c3e50;
+            margin-bottom: 5px;
+            font-size: 10px;
+            border-bottom: 1px solid #ddd;
+            padding-bottom: 3px;
+        }
+
+        .checklist-item {
+            display: flex;
+            align-items: center;
+            margin-bottom: 3px;
+            font-size: 9px;
+        }
+
+        .checklist-checkbox {
+            width: 12px;
+            height: 12px;
+            border: 1px solid #666;
+            margin-right: 5px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 10px;
+        }
+
+        .checklist-checkbox.ok::after { content: "\2713"; color: #27ae60; }
+        .checklist-checkbox.attention::after { content: "!"; color: #e74c3c; font-weight: bold; }
+        .checklist-checkbox.na::after { content: "-"; color: #999; }
+
+        /* Signatures */
+        .signatures {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 30px;
+            margin-top: 20px;
+            padding-top: 15px;
+            border-top: 1px solid #ddd;
+        }
+
+        .signature-box {
+            text-align: center;
+        }
+
+        .signature-line {
+            border-top: 1px solid #333;
+            margin-top: 40px;
+            padding-top: 5px;
+            font-size: 10px;
+            color: #666;
+        }
+
+        /* Footer */
+        .footer {
+            margin-top: 15px;
+            padding-top: 10px;
+            border-top: 1px solid #ddd;
+            font-size: 9px;
+            color: #666;
+            text-align: center;
+        }
+
+        /* Diagnosis Details */
+        .diagnosis-details {
+            background: #f8f9fa;
+            border: 1px solid #ddd;
+            padding: 8px;
+            margin-top: 5px;
+            font-size: 9px;
+        }
+
+        .diagnosis-row {
+            margin-bottom: 4px;
+        }
+
+        .diagnosis-label {
+            font-weight: bold;
+            color: #2c3e50;
+        }
+    </style>
+</head>
+<body>
+    <div class="page">
+        <!-- Header -->
+        <div class="header">
+            <div class="company-info">
+                {% if job_card.service_center.logo_url %}
+                <img src="{{ job_card.service_center.logo_url }}" alt="Logo" style="height: 40px; margin-bottom: 5px;">
+                {% endif %}
+                <div class="company-name">{{ job_card.service_center.name }}</div>
+                <div class="company-details">
+                    {{ job_card.service_center.address }}<br>
+                    Phone: {{ job_card.service_center.phone }}
+                    {% if job_card.service_center.email %} | Email: {{ job_card.service_center.email }}{% endif %}<br>
+                    {% if job_card.service_center.gstin %}GSTIN: {{ job_card.service_center.gstin }}{% endif %}
+                </div>
+            </div>
+            <div class="job-card-info">
+                <div class="job-card-number">{{ job_card.job_card_number }}</div>
+                <div class="job-card-date">
+                    Date In: {{ job_card.date_in.strftime('%d-%b-%Y %H:%M') }}<br>
+                    {% if job_card.date_out %}
+                    Est. Out: {{ job_card.date_out.strftime('%d-%b-%Y %H:%M') }}
+                    {% endif %}
+                </div>
+                <div class="priority-badge priority-{{ job_card.priority.value }}">
+                    {{ job_card.priority.value }} Priority
+                </div>
+            </div>
+        </div>
+
+        <!-- Customer & Vehicle Info -->
+        <div class="section">
+            <div class="info-grid">
+                <div class="info-box">
+                    <div class="info-box-title">CUSTOMER DETAILS</div>
+                    <div class="info-row">
+                        <span class="info-label">Name:</span>
+                        <span class="info-value">{{ job_card.customer.name }}</span>
+                    </div>
+                    <div class="info-row">
+                        <span class="info-label">Phone:</span>
+                        <span class="info-value">{{ job_card.customer.phone }}</span>
+                    </div>
+                    {% if job_card.customer.email %}
+                    <div class="info-row">
+                        <span class="info-label">Email:</span>
+                        <span class="info-value">{{ job_card.customer.email }}</span>
+                    </div>
+                    {% endif %}
+                    {% if job_card.customer.address %}
+                    <div class="info-row">
+                        <span class="info-label">Address:</span>
+                        <span class="info-value">{{ job_card.customer.address }}</span>
+                    </div>
+                    {% endif %}
+                </div>
+                <div class="info-box">
+                    <div class="info-box-title">VEHICLE DETAILS</div>
+                    <div class="info-row">
+                        <span class="info-label">Reg. No:</span>
+                        <span class="info-value"><strong>{{ job_card.vehicle.registration_number }}</strong></span>
+                    </div>
+                    <div class="info-row">
+                        <span class="info-label">Make/Model:</span>
+                        <span class="info-value">{{ job_card.vehicle.make }} {{ job_card.vehicle.model }}{% if job_card.vehicle.variant %} ({{ job_card.vehicle.variant }}){% endif %}</span>
+                    </div>
+                    {% if job_card.vehicle.year %}
+                    <div class="info-row">
+                        <span class="info-label">Year:</span>
+                        <span class="info-value">{{ job_card.vehicle.year }}</span>
+                    </div>
+                    {% endif %}
+                    {% if job_card.vehicle.fuel_type %}
+                    <div class="info-row">
+                        <span class="info-label">Fuel Type:</span>
+                        <span class="info-value">{{ job_card.vehicle.fuel_type }}</span>
+                    </div>
+                    {% endif %}
+                    {% if job_card.vehicle.mileage_km %}
+                    <div class="info-row">
+                        <span class="info-label">Odometer:</span>
+                        <span class="info-value">{{ "{:,}".format(job_card.vehicle.mileage_km) }} km</span>
+                    </div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+
+        <!-- Service Advisor -->
+        <div class="section">
+            <div class="info-row">
+                <span class="info-label">Service Advisor:</span>
+                <span class="info-value">{{ job_card.advisor_name }}{% if job_card.advisor_phone %} ({{ job_card.advisor_phone }}){% endif %}</span>
+            </div>
+        </div>
+
+        <!-- Customer Complaint -->
+        <div class="section">
+            <div class="section-title">CUSTOMER COMPLAINT / VOICE OF CUSTOMER</div>
+            <div class="complaint-box">
+                <div class="complaint-label">Original Complaint:</div>
+                {{ job_card.customer_complaint }}
+            </div>
+        </div>
+
+        <!-- AI Summary -->
+        {% if job_card.ai_summary %}
+        <div class="ai-summary">
+            <div class="ai-summary-title">AI DIAGNOSTIC SUMMARY</div>
+            {{ job_card.ai_summary }}
+        </div>
+        {% endif %}
+
+        <!-- Issues/Work Items -->
+        <div class="section">
+            <div class="section-title">ISSUES & WORK ITEMS</div>
+            <table class="issues-table">
+                <thead>
+                    <tr>
+                        <th style="width: 30px;">S.No</th>
+                        <th style="width: 80px;">Category</th>
+                        <th>Issue / Complaint</th>
+                        <th style="width: 60px;">Severity</th>
+                        <th style="width: 50px;">Hours</th>
+                        <th style="width: 60px;">Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for issue in job_card.issues %}
+                    <tr>
+                        <td>{{ issue.sr_no }}</td>
+                        <td>{{ issue.category }}</td>
+                        <td>
+                            <strong>{{ issue.complaint }}</strong>
+                            {% if issue.diagnosis or issue.root_cause or issue.recommended_action %}
+                            <div class="diagnosis-details">
+                                {% if issue.root_cause %}
+                                <div class="diagnosis-row">
+                                    <span class="diagnosis-label">Root Cause:</span> {{ issue.root_cause }}
+                                </div>
+                                {% endif %}
+                                {% if issue.recommended_action %}
+                                <div class="diagnosis-row">
+                                    <span class="diagnosis-label">Action:</span> {{ issue.recommended_action }}
+                                </div>
+                                {% endif %}
+                            </div>
+                            {% endif %}
+                        </td>
+                        <td>
+                            <span class="severity-badge severity-{{ issue.severity.value }}">
+                                {{ issue.severity.value }}
+                            </span>
+                        </td>
+                        <td>{{ issue.labor_hours }}</td>
+                        <td>{{ issue.status }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Parts Estimate -->
+        {% if job_card.issues and any_parts %}
+        <div class="section">
+            <div class="section-title">PARTS ESTIMATE</div>
+            <table class="parts-table">
+                <thead>
+                    <tr>
+                        <th style="width: 30px;">S.No</th>
+                        <th>Part Name</th>
+                        <th style="width: 80px;">Part No.</th>
+                        <th style="width: 40px;">Qty</th>
+                        <th style="width: 70px;" class="amount">Unit Price</th>
+                        <th style="width: 70px;" class="amount">Total</th>
+                        <th style="width: 50px;">Approved</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% set part_no = namespace(value=1) %}
+                    {% for issue in job_card.issues %}
+                    {% for part in issue.parts %}
+                    <tr>
+                        <td>{{ part_no.value }}</td>
+                        <td>{{ part.part_name }} <small style="color: #666;">({{ issue.category }})</small></td>
+                        <td>{{ part.part_number or '-' }}</td>
+                        <td>{{ part.quantity }}</td>
+                        <td class="amount">{{ "₹{:,.2f}".format(part.unit_price) }}</td>
+                        <td class="amount">{{ "₹{:,.2f}".format(part.total_price) }}</td>
+                        <td>{% if part.is_approved %}<span style="color: #27ae60;">Yes</span>{% else %}<span style="color: #e74c3c;">No</span>{% endif %}</td>
+                    </tr>
+                    {% set part_no.value = part_no.value + 1 %}
+                    {% endfor %}
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+
+        <!-- Estimate Summary -->
+        <div class="section">
+            <div class="section-title">ESTIMATE SUMMARY</div>
+            <div class="estimate-summary">
+                <div class="estimate-row">
+                    <span>Parts Total:</span>
+                    <span>{{ "₹{:,.2f}".format(job_card.estimate_summary.parts_total) }}</span>
+                </div>
+                <div class="estimate-row">
+                    <span>Labor Total:</span>
+                    <span>{{ "₹{:,.2f}".format(job_card.estimate_summary.labor_total) }}</span>
+                </div>
+                <div class="estimate-row">
+                    <span>Consumables:</span>
+                    <span>{{ "₹{:,.2f}".format(job_card.estimate_summary.consumables) }}</span>
+                </div>
+                <div class="estimate-row">
+                    <span>GST ({{ job_card.estimate_summary.taxes_percent }}%):</span>
+                    <span>{{ "₹{:,.2f}".format(job_card.estimate_summary.taxes_amount) }}</span>
+                </div>
+                {% if job_card.estimate_summary.discount_amount > 0 %}
+                <div class="estimate-row">
+                    <span>Discount:</span>
+                    <span>-{{ "₹{:,.2f}".format(job_card.estimate_summary.discount_amount) }}</span>
+                </div>
+                {% endif %}
+                <div class="estimate-row total">
+                    <span>GRAND TOTAL:</span>
+                    <span>{{ "₹{:,.2f}".format(job_card.estimate_summary.grand_total) }}</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Inspection Checklist -->
+        {% if job_card.checklist %}
+        <div class="section" style="page-break-before: always;">
+            <div class="section-title">VEHICLE INSPECTION CHECKLIST</div>
+            <div class="checklist-grid">
+                {% for category, items in checklist_categories.items() %}
+                {% if job_card.checklist[category] %}
+                <div class="checklist-category">
+                    <div class="checklist-category-title">{{ category|replace('_', ' ')|title }}</div>
+                    {% for item in job_card.checklist[category] %}
+                    <div class="checklist-item">
+                        <div class="checklist-checkbox {{ item.status }}"></div>
+                        <span>{{ item.item }}</span>
+                        {% if item.remarks %}<small style="color: #666;"> - {{ item.remarks }}</small>{% endif %}
+                    </div>
+                    {% endfor %}
+                </div>
+                {% endif %}
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
+
+        <!-- Signatures -->
+        <div class="signatures">
+            <div class="signature-box">
+                <div class="signature-line">Customer Signature</div>
+                {% if job_card.customer_approved_at %}
+                <small>Approved: {{ job_card.customer_approved_at.strftime('%d-%b-%Y %H:%M') }}</small>
+                {% endif %}
+            </div>
+            <div class="signature-box">
+                <div class="signature-line">Service Advisor Signature</div>
+                {% if job_card.advisor_approved_at %}
+                <small>Approved: {{ job_card.advisor_approved_at.strftime('%d-%b-%Y %H:%M') }}</small>
+                {% endif %}
+            </div>
+        </div>
+
+        <!-- Footer -->
+        <div class="footer">
+            <p>This is a computer-generated document. The estimates provided are subject to change based on actual inspection.</p>
+            <p>Job Card ID: {{ job_card.job_card_number }} | Version: {{ job_card.version }} | Generated: {{ now.strftime('%d-%b-%Y %H:%M') }}</p>
+        </div>
+    </div>
+</body>
+</html>
